@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#c7352b">
+  <meta name="description" content="Sort the parts in your LEGO sets into bags.">
+  <title>Brick — LEGO sorting</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="#" aria-label="Brick home"><span class="brand-mark">B</span><span>brick<span class="brand-dot">.</span></span></a>
+    <div class="topbar-actions">
+      <button class="button button-quiet" id="import-button" type="button" title="Import a Markdown file">↥ <span>Import</span></button>
+      <button class="button button-quiet" id="export-button" type="button" title="Export as Markdown">↧ <span>Export</span></button>
+      <button class="button button-quiet" id="print-button" type="button" title="Print bag lists">⎙ <span>Print</span></button>
+      <button class="icon-button" id="settings-button" type="button" aria-label="Settings" title="Settings">⚙</button>
+      <input id="import-file" type="file" accept=".md,.markdown,text/markdown,text/plain" hidden>
+    </div>
+  </header>
+
+  <main class="app-shell">
+    <section class="welcome-row">
+      <div>
+        <p class="eyebrow">YOUR LEGO SORTING DESK</p>
+        <h1>One set at a time<span class="accent">.</span></h1>
+        <p class="intro">Find every part, build your bags, and keep track of your sorting.</p>
+      </div>
+      <div class="set-search">
+        <label for="set-number">Set number</label>
+        <div class="search-control">
+          <input id="set-number" type="text" placeholder="e.g. 10297-1" autocomplete="off" spellcheck="false">
+          <button id="load-set" class="button button-primary" type="button">Load <span aria-hidden="true">→</span></button>
+        </div>
+        <p class="helper" id="connection-hint">Configure an API in Settings to get started.</p>
+      </div>
+    </section>
+
+    <section class="workspace" aria-live="polite">
+      <aside class="sidebar">
+        <div class="sidebar-heading"><h2>Bags</h2><button id="add-bag" class="icon-button add-button" type="button" aria-label="Create a bag" title="Create a bag">+</button></div>
+        <p class="sidebar-subtitle" id="bag-set-label">No set loaded</p>
+        <nav id="bag-list" class="bag-list" aria-label="Bag list"></nav>
+        <div class="sidebar-footer"><span class="status-dot"></span><span id="save-status">Saved on this device</span></div>
+      </aside>
+
+      <section class="parts-panel">
+        <div class="parts-toolbar">
+          <div class="parts-title"><div><p class="eyebrow">INVENTORY</p><h2 id="parts-heading">Parts</h2></div><span id="parts-count" class="count-pill">0 parts</span></div>
+          <div class="toolbar-controls">
+            <label class="search-input"><span aria-hidden="true">⌕</span><input id="filter-input" type="search" placeholder="Search parts…" aria-label="Search parts"></label>
+            <select id="sort-select" aria-label="Sort parts">
+              <option value="name">Name</option>
+              <option value="id">Part ID</option>
+              <option value="quantity">Piece count</option>
+              <option value="color">Color</option>
+              <option value="size" title="Estimated from dimensions in the part name">Estimated size</option>
+            </select>
+            <select id="sort-secondary" aria-label="Secondary sort criterion">
+              <option value="">Then by…</option>
+              <option value="name">Name</option>
+              <option value="id">Part ID</option>
+              <option value="quantity">Piece count</option>
+              <option value="color">Color</option>
+              <option value="size">Estimated size</option>
+            </select>
+            <button id="sort-direction" class="sort-direction" type="button" aria-label="Reverse sort order (currently ascending)" title="Ascending order">↑</button>
+          </div>
+        </div>
+        <div class="selection-tools"><p id="selection-hint" class="interaction-hint" hidden>Shift-click a part to select a range, or drag parts onto a bag. Use facets to explore and filter values.</p><button id="select-all" class="text-button" type="button" hidden>Select all</button></div>
+        <div id="selection-bar" class="selection-bar" hidden>
+          <span><strong id="selection-count">0</strong> selected</span>
+          <select id="assign-bag" aria-label="Choose a bag"><option value="">Move to…</option></select>
+          <button id="assign-button" class="button button-dark" type="button">Assign</button>
+          <button id="clear-selection" class="text-button" type="button">Clear selection</button>
+        </div>
+        <section id="facet-panel" class="facet-panel" aria-label="Filter facets" hidden>
+          <div class="facet-heading"><div><strong>Facets</strong><span>Multi-select within a group · counts = part entries</span></div><button id="toggle-facets" class="text-button" type="button" aria-expanded="true" aria-controls="facets-content">Collapse −</button></div>
+          <div id="facets-content" class="facets-grid">
+            <section class="facet-group"><h3>Color</h3><div id="color-facets" class="facet-options"></div></section>
+            <section class="facet-group"><h3>Estimated size</h3><div id="size-facets" class="facet-options"></div></section>
+            <section class="facet-group"><h3>Piece count</h3><div id="quantity-facets" class="facet-options"></div></section>
+          </div>
+        </section>
+        <div id="parts-grid" class="parts-grid"></div>
+        <div id="empty-state" class="empty-state">
+          <div class="empty-illustration" aria-hidden="true"><span>▱</span><i>✦</i></div>
+          <h3>Ready to sort?</h3>
+          <p>Enter a set number to load its inventory, or import a Markdown file.</p>
+        </div>
+        <div id="loading-state" class="loading-state" hidden><span class="spinner"></span><span>Loading parts…</span></div>
+      </section>
+    </section>
+    <footer class="page-footer"><span>Brick is an independent tool and is not affiliated with LEGO®.</span><span>Your data stays in this browser.</span></footer>
+  </main>
+
+  <dialog id="settings-dialog" class="settings-dialog">
+    <form id="settings-form" method="dialog">
+      <div class="dialog-heading"><div><p class="eyebrow">SETTINGS</p><h2>Connect to an API</h2></div><button class="icon-button" value="cancel" aria-label="Close">×</button></div>
+      <p class="dialog-intro">Choose an inventory source. Your API key is stored only in this browser.</p>
+      <label class="field-label" for="api-provider">Provider</label>
+      <select id="api-provider"><option value="rebrickable">Rebrickable</option><option value="custom">Custom API</option></select>
+      <div id="rebrickable-fields">
+        <label class="field-label" for="api-key">Rebrickable API key</label>
+        <input id="api-key" type="password" placeholder="Your API key" autocomplete="off">
+        <p class="field-help">Requests use API v3 and the Authorization header.</p>
+      </div>
+      <div id="custom-fields" hidden>
+        <label class="field-label" for="api-url">Inventory URL</label>
+        <input id="api-url" type="url" placeholder="https://example.com/sets/{set}/parts">
+        <p class="field-help">Use <code>{set}</code> for the set number. Expected response: a JSON array or an object like <code>{ results: [...] }</code> with <code>part_num</code>, <code>name</code>, <code>quantity</code>, <code>part_img_url</code>, and <code>color</code> (Rebrickable fields are also supported).</p>
+        <label class="field-label" for="custom-token">Bearer token (optional)</label>
+        <input id="custom-token" type="password" placeholder="API token" autocomplete="off">
+      </div>
+      <div class="dialog-actions"><button class="button button-quiet" value="cancel">Cancel</button><button id="save-settings" class="button button-primary" value="save">Save</button></div>
+    </form>
+  </dialog>
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  <section id="print-area" aria-label="Printable part list"></section>
+  <script src="app.js" defer></script>
+</body>
+</html>

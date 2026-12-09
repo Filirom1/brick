@@ -1,0 +1,14 @@
+{
+  "name": "Brick — LEGO sorting",
+  "short_name": "Brick",
+  "description": "Sort the parts in your LEGO sets into bags.",
+  "lang": "en",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#f7f6f2",
+  "theme_color": "#c7352b",
+  "icons": [
+    { "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }
+  ]
+}
