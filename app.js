@@ -6,13 +6,16 @@
     setNumber: $('set-number'), loadSet: $('load-set'), setSuggestions: $('set-suggestions'), connectionHint: $('connection-hint'), suggestionHint: $('set-suggestion-hint'), bagSetLabel: $('bag-set-label'), bagList: $('bag-list'),
     addBag: $('add-bag'), partsHeading: $('parts-heading'), partsCount: $('parts-count'), filter: $('filter-input'), sort: $('sort-select'), sortSecondary: $('sort-secondary'), sortDirection: $('sort-direction'),
     grid: $('parts-grid'), empty: $('empty-state'), loading: $('loading-state'), selectionBar: $('selection-bar'), selectionCount: $('selection-count'),
+    modeToggle: $('mode-toggle'), missingSummary: $('missing-summary'), printMissing: $('print-missing-button'), shareMissing: $('share-missing-button'),
     selectionHint: $('selection-hint'), selectAll: $('select-all'), facetPanel: $('facet-panel'), facetsContent: $('facets-content'), facetToggle: $('toggle-facets'), colorFacets: $('color-facets'), sizeFacets: $('size-facets'), quantityFacets: $('quantity-facets'),
     assignBag: $('assign-bag'), assign: $('assign-button'), clearSelection: $('clear-selection'), settingsButton: $('settings-button'),
     settingsDialog: $('settings-dialog'), settingsForm: $('settings-form'), provider: $('api-provider'), apiKey: $('api-key'), apiUrl: $('api-url'),
     customToken: $('custom-token'), rebrickableFields: $('rebrickable-fields'), customFields: $('custom-fields'), exportButton: $('export-button'),
     importButton: $('import-button'), importFile: $('import-file'), printButton: $('print-button'), printArea: $('print-area'), toast: $('toast'),
+    importQrButton: $('import-qr-button'), qrDialog: $('qr-import-dialog'), qrVideo: $('qr-video'), qrStatus: $('qr-scan-status'), qrImage: $('qr-image-file'),
   };
   let state = { setId: '', setName: '', inventory: [], bags: [], activeBag: 'all' };
+  let mode = 'read';
   let settings = { ...defaultSettings };
   let remoteSetSuggestions = [];
   let setSuggestionTimer = null;
@@ -30,6 +33,13 @@
   let touchRangeOrigin = null;
   let suppressedTouchClickKey = null;
   let suppressedTouchClickTimer = null;
+  let qrCameraStream = null;
+  let qrAnimationFrame = null;
+  let lastScannedQr = '';
+  let lastQrScanAt = 0;
+  let qrScanSession = 0;
+  let nativeQrDetector = null;
+  const qrScanCanvas = document.createElement('canvas');
 
   try {
     const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}');
@@ -157,7 +167,38 @@
     return value;
   }
   function displaySet() { return state.setId ? `${state.setId}${state.setName ? ` · ${state.setName}` : ''}` : 'No set loaded'; }
+  function getCountedQuantity(item) { return BrickReading.getCountedQuantity(item); }
+  function getMissingParts() { return BrickReading.getMissingParts(state.inventory); }
+  function renderReadingCard(item) {
+    const image = safeImage(item.image);
+    const counted = getCountedQuantity(item) ?? 0;
+    const missing = item.quantity - counted;
+    const checked = item.countChecked === true;
+    const touched = item.countTouched === true;
+    const status = checked
+      ? (missing ? `${missing} missing` : 'All present')
+      : (touched ? 'Count pending' : 'Not checked');
+    const validate = !checked && touched
+      ? `<button class="count-confirm" type="button" data-count-action="validate" data-count-key="${escapeHtml(item.key)}">Validate count</button>`
+      : '';
+    const markCorrect = !checked || missing
+      ? `<button class="count-confirm" type="button" data-count-action="correct" data-count-key="${escapeHtml(item.key)}">All correct</button>`
+      : '';
+    return `<article class="part-card reading-card">
+      <div class="part-image">${image ? `<img src="${escapeHtml(image)}" alt="${escapeHtml(item.name)}" loading="lazy" onerror="this.hidden=true;this.nextElementSibling.hidden=false"><span class="image-fallback" hidden>▱</span>` : '<span class="image-fallback">▱</span>'}</div>
+      <div class="part-details"><p class="part-name">${escapeHtml(item.name)}</p><div class="part-meta"><span class="part-id">ID ${escapeHtml(item.id)}</span><span class="part-qty">× ${item.quantity}</span></div>${item.color ? `<div class="part-color">${escapeHtml(item.color)}</div>` : ''}</div>
+      <div class="read-counter"><span class="read-status ${missing ? 'missing' : ''}">${status}</span><div class="count-stepper">
+        <button type="button" data-count-action="decrement" data-count-key="${escapeHtml(item.key)}" aria-label="Count one fewer ${escapeHtml(item.name)}" ${counted === 0 ? 'disabled' : ''}>−</button>
+        <span>${counted} <small>of ${item.quantity}</small></span>
+        <button type="button" data-count-action="increment" data-count-key="${escapeHtml(item.key)}" aria-label="Count one more ${escapeHtml(item.name)}" ${counted >= item.quantity ? 'disabled' : ''}>+</button>
+      </div><div class="count-actions">${validate}${markCorrect}</div></div>
+    </article>`;
+  }
   function render() {
+    const readMode = mode === 'read';
+    document.body.classList.toggle('read-mode', readMode);
+    els.modeToggle.textContent = readMode ? 'Edit inventory' : 'Back to reading';
+    els.modeToggle.setAttribute('aria-pressed', String(!readMode));
     els.bagSetLabel.textContent = displaySet();
     els.partsHeading.textContent = state.setId ? (state.setName || `Set ${state.setId}`) : 'Parts';
     const bagSymbols = ['▱', '◇', '△', '○', '☆', '⬡', '◈', '▤', '▣', '⬟'];
@@ -166,7 +207,7 @@
       { id: 'unassigned', name: 'Unsorted', symbol: '○', count: totalQuantity(state.inventory.filter((item) => !item.bagId)) },
       ...state.bags.map((bag, index) => ({ ...bag, symbol: bagSymbols[index % bagSymbols.length], count: totalQuantity(state.inventory.filter((item) => item.bagId === bag.id)) })),
     ];
-    els.bagList.innerHTML = navItems.map((bag) => `<div class="bag-row"><button class="bag-item ${state.activeBag === bag.id ? 'active' : ''}" data-bag="${escapeHtml(bag.id)}" type="button"><span class="bag-symbol">${bag.symbol}</span><span class="bag-name" ${bag.id !== 'all' && bag.id !== 'unassigned' ? `contenteditable="plaintext-only" data-edit-bag="${escapeHtml(bag.id)}" aria-label="Rename bag" title="Click to rename"` : ''}>${escapeHtml(bag.name)}</span><span class="bag-count">${bag.count}</span></button>${state.bags.some((item) => item.id === bag.id) ? `<button class="delete-bag" data-delete-bag="${escapeHtml(bag.id)}" title="Delete ${escapeHtml(bag.name)}" aria-label="Delete ${escapeHtml(bag.name)}">×</button>` : ''}</div>`).join('');
+    els.bagList.innerHTML = navItems.map((bag) => `<div class="bag-row"><button class="bag-item ${state.activeBag === bag.id ? 'active' : ''}" data-bag="${escapeHtml(bag.id)}" type="button"><span class="bag-symbol">${bag.symbol}</span><span class="bag-name" ${!readMode && bag.id !== 'all' && bag.id !== 'unassigned' ? `contenteditable="plaintext-only" data-edit-bag="${escapeHtml(bag.id)}" aria-label="Rename bag" title="Click to rename"` : ''}>${escapeHtml(bag.name)}</span><span class="bag-count">${bag.count}</span></button>${!readMode && state.bags.some((item) => item.id === bag.id) ? `<button class="delete-bag" data-delete-bag="${escapeHtml(bag.id)}" title="Delete ${escapeHtml(bag.name)}" aria-label="Delete ${escapeHtml(bag.name)}">×</button>` : ''}</div>`).join('');
     const options = [`<option value="">Move to…</option>`, `<option value="__create_bag__">Create a new bag…</option>`, `<option value="__unassigned__">Unsorted</option>`, ...state.bags.map((bag) => `<option value="${escapeHtml(bag.id)}">${escapeHtml(bag.name)}</option>`)].join('');
     els.assignBag.innerHTML = options;
     const search = els.filter.value.trim().toLocaleLowerCase('en');
@@ -227,7 +268,7 @@
       return a.name.localeCompare(b.name, 'en');
     });
     const allVisibleSelected = items.length > 0 && items.every((item) => selected.has(item.key));
-    els.selectAll.hidden = items.length === 0;
+    els.selectAll.hidden = readMode || items.length === 0;
     els.selectAll.textContent = allVisibleSelected ? 'Select none' : 'Select all';
     els.selectAll.setAttribute('aria-label', allVisibleSelected ? 'Select no visible parts' : 'Select all visible parts');
     const ascending = sortDirection === 'asc';
@@ -237,6 +278,7 @@
     const total = totalQuantity(items);
     els.partsCount.textContent = `${total} part${total === 1 ? '' : 's'}`;
     els.grid.innerHTML = items.map((item) => {
+      if (readMode) return renderReadingCard(item);
       const image = safeImage(item.image);
       const checked = selected.has(item.key);
       return `<article class="part-card ${checked ? 'selected' : ''}" draggable="true" title="Drag to move · Shift-click to select a range">
@@ -248,7 +290,14 @@
     const hasInventory = state.inventory.length > 0;
     els.empty.hidden = hasInventory || els.loading.hidden === false;
     els.grid.hidden = !hasInventory;
-    els.selectionBar.hidden = selected.size === 0;
+    const missing = getMissingParts();
+    const missingPieces = totalQuantity(missing.map((item) => ({ quantity: item.missingQuantity })));
+    els.missingSummary.textContent = missing.length
+      ? `${missingPieces} missing piece${missingPieces === 1 ? '' : 's'} across ${missing.length} part type${missing.length === 1 ? '' : 's'}.`
+      : 'No shortages recorded. Tap All correct or count with +/−, then validate.';
+    els.printMissing.disabled = missing.length === 0;
+    els.shareMissing.disabled = missing.length === 0;
+    els.selectionBar.hidden = readMode || selected.size === 0;
     els.selectionCount.textContent = selected.size;
   }
   function normalizePart(row) {
@@ -318,14 +367,19 @@
   }
   async function enrichImportedParts(setId, importedItems) {
     const apiItems = await fetchInventory(setId);
-    const apiItemById = new Map();
-    for (const item of apiItems) if (!apiItemById.has(item.id)) apiItemById.set(item.id, item);
+    const apiItemByKey = new Map(), apiItemById = new Map();
+    for (const item of apiItems) {
+      if (!apiItemByKey.has(partKey(item))) apiItemByKey.set(partKey(item), item);
+      if (!apiItemById.has(item.id)) apiItemById.set(item.id, item);
+    }
     let enriched = 0;
     for (const item of importedItems) {
-      const apiItem = apiItemById.get(item.id);
+      const apiItem = apiItemByKey.get(partKey(item)) || apiItemById.get(item.id);
       if (!apiItem) continue;
       item.name = apiItem.name || item.name;
       item.image = apiItem.image || item.image;
+      item.color = apiItem.color || item.color;
+      item.colorRgb = apiItem.colorRgb || item.colorRgb;
       enriched++;
     }
     if (state.inventory === importedItems) { persist(); render(); }
@@ -442,17 +496,239 @@
     selected.clear(); lastSelectedKey = null; resetFacets(); els.setNumber.value = setId; persist(); render();
     els.connectionHint.textContent = `${state.inventory.length} part entries imported from Markdown.`;
   }
-  function printInventory() {
+  function makeQrSvg(urlPrefix, payload) {
+    let qr = null, level = '';
+    for (const candidateLevel of ['M', 'L']) {
+      try {
+        const candidate = qrcode(0, candidateLevel);
+        candidate.addData(urlPrefix, 'Byte');
+        candidate.addData(payload, 'Alphanumeric');
+        candidate.make();
+        qr = candidate; level = candidateLevel;
+        break;
+      } catch (error) {
+        if (!String(error).startsWith('code length overflow')) throw error;
+      }
+    }
+    if (!qr) throw new Error('This inventory is too large to fit in a QR code.');
+    const size = qr.getModuleCount();
+    const paths = [];
+    for (let row = 0; row < size; row++) {
+      for (let column = 0; column < size; column++) {
+        if (qr.isDark(row, column)) paths.push(`M${column} ${row}h1v1h-1z`);
+      }
+    }
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="-4 -4 ${size + 8} ${size + 8}" role="img" aria-label="Brick inventory QR code"><rect x="-4" y="-4" width="${size + 8}" height="${size + 8}" fill="#fff"/><path d="${paths.join('')}" fill="#000"/></svg>`;
+    return { svg, level, version: (size - 17) / 4 };
+  }
+  function qrUrlPrefix() {
+    if (!['https:', 'http:'].includes(location.protocol)) {
+      throw new Error('Print the QR from the hosted site so its link can be opened on another device.');
+    }
+    const url = new URL(location.href);
+    url.hash = '';
+    return `${url.href}#qr=`;
+  }
+  async function printInventory() {
     if (!state.inventory.length) { toast('Load or import a set before printing.'); return; }
-    const groups = [{ id: '', name: 'Unsorted' }, ...state.bags].filter((bag) => state.inventory.some((item) => (item.bagId || '') === bag.id));
-    els.printArea.innerHTML = `<header class="print-header"><h1>Set ${escapeHtml(state.setId || 'no number')}${state.setName ? ` — ${escapeHtml(state.setName)}` : ''}</h1><p>${state.inventory.length} part entries · ${totalQuantity(state.inventory)} parts · printed ${new Date().toLocaleDateString('en-GB')}</p></header>${groups.map((bag) => {
-      const items = state.inventory.filter((item) => (item.bagId || '') === bag.id);
-      return `<section class="print-bag"><h2>${escapeHtml(bag.name)} · ${totalQuantity(items)} parts</h2><table class="print-table"><thead><tr><th>Part</th><th>Part ID</th><th class="print-quantity">Quantity</th></tr></thead><tbody>${items.map((item) => {
-        const image = safeImage(item.image);
-        return `<tr><td><div class="print-part">${image ? `<img src="${escapeHtml(image)}" alt="">` : '<span class="print-no-image">▱</span>'}<span class="print-name">${escapeHtml(item.name)}</span></div></td><td class="print-id">${escapeHtml(item.id)}${item.color ? `<small>${escapeHtml(item.color)}</small>` : ''}</td><td class="print-quantity">× ${item.quantity}</td></tr>`;
-      }).join('')}</tbody><tfoot><tr><td colspan="3" class="print-page-context">Set ${escapeHtml(state.setId || 'no number')}${state.setName ? ` — ${escapeHtml(state.setName)}` : ''} · ${escapeHtml(bag.name)}</td></tr></tfoot></table></section>`;
-    }).join('')}`;
+    els.printButton.disabled = true;
+    try {
+      const printState = {
+        ...state,
+        bags: state.bags.map((bag) => ({ ...bag })),
+        inventory: state.inventory.map((item) => ({ ...item })),
+      };
+      const transfer = await BrickQRTransfer.encode(printState);
+      const qr = makeQrSvg(qrUrlPrefix(), transfer.urlPayload);
+      const groups = [{ id: '', name: 'Unsorted' }, ...printState.bags].filter((bag) => printState.inventory.some((item) => (item.bagId || '') === bag.id));
+      els.printArea.innerHTML = `<header class="print-header"><h1>Set ${escapeHtml(printState.setId || 'no number')}${printState.setName ? ` — ${escapeHtml(printState.setName)}` : ''}</h1><p>${printState.inventory.length} part entries · ${totalQuantity(printState.inventory)} parts · printed ${new Date().toLocaleDateString('en-GB')}</p></header>${groups.map((bag) => {
+        const items = printState.inventory.filter((item) => (item.bagId || '') === bag.id);
+        return `<section class="print-bag"><h2>${escapeHtml(bag.name)} · ${totalQuantity(items)} parts</h2><table class="print-table"><thead><tr><th>Part</th><th>Part ID</th><th class="print-quantity">Quantity</th></tr></thead><tbody>${items.map((item) => {
+          const image = safeImage(item.image);
+          return `<tr><td><div class="print-part">${image ? `<img src="${escapeHtml(image)}" alt="">` : '<span class="print-no-image">▱</span>'}<span class="print-name">${escapeHtml(item.name)}</span></div></td><td class="print-id">${escapeHtml(item.id)}${item.color ? `<small>${escapeHtml(item.color)}</small>` : ''}</td><td class="print-quantity">× ${item.quantity}</td></tr>`;
+        }).join('')}</tbody><tfoot><tr><td colspan="3" class="print-page-context">Set ${escapeHtml(printState.setId || 'no number')}${printState.setName ? ` — ${escapeHtml(printState.setName)}` : ''} · ${escapeHtml(bag.name)}</td></tr></tfoot></table></section>`;
+      }).join('')}<section class="print-qr-page"><h1>Import this set into Brick</h1><p>Scan with your phone camera to open Brick and count the parts on your smartphone. You can also scan from inside Brick. No API key is needed.</p><div class="print-qr-code">${qr.svg}</div><p class="print-qr-meta">Set ${escapeHtml(printState.setId || 'no number')} · ${printState.inventory.length} entries · ${transfer.compressedBytes.toLocaleString('en-GB')} compressed bytes · QR ${qr.version} / ${qr.level}</p></section>`;
+      window.print();
+    } catch (error) {
+      toast(`Could not create the QR print page: ${error.message || 'unsupported browser feature.'}`);
+    } finally {
+      els.printButton.disabled = false;
+    }
+  }
+  function missingListText(missing) {
+    const groups = [{ id: '', name: 'Unsorted' }, ...state.bags];
+    const lines = [`Missing parts — Set ${state.setId || 'unnumbered set'}`, ''];
+    for (const bag of groups) {
+      const items = missing.filter((item) => (item.bagId || '') === bag.id);
+      if (!items.length) continue;
+      lines.push(bag.name);
+      for (const item of items) {
+        lines.push(`- ${item.name} (ID ${item.id}${item.color ? `, ${item.color}` : ''}): missing ${item.missingQuantity} of ${item.quantity}`);
+      }
+      lines.push('');
+    }
+    return lines.join('\n').trim();
+  }
+  function printMissingParts() {
+    const missing = getMissingParts();
+    if (!missing.length) { toast('There are no confirmed missing parts to print.'); return; }
+    const groups = [{ id: '', name: 'Unsorted' }, ...state.bags]
+      .map((bag) => ({ ...bag, items: missing.filter((item) => (item.bagId || '') === bag.id) }))
+      .filter((bag) => bag.items.length);
+    const missingPieces = missing.reduce((sum, item) => sum + item.missingQuantity, 0);
+    els.printArea.innerHTML = `<header class="print-header"><h1>Missing parts — Set ${escapeHtml(state.setId || 'unnumbered set')}${state.setName ? ` — ${escapeHtml(state.setName)}` : ''}</h1><p>${missingPieces} missing pieces across ${missing.length} part types · printed ${new Date().toLocaleDateString('en-GB')}</p></header>${groups.map((bag) => `<section class="print-bag"><h2>${escapeHtml(bag.name)} · ${bag.items.reduce((sum, item) => sum + item.missingQuantity, 0)} missing</h2><table class="print-table"><thead><tr><th>Part</th><th>Part ID</th><th class="print-quantity">Missing</th></tr></thead><tbody>${bag.items.map((item) => `<tr><td><div class="print-part"><span class="print-no-image">▱</span><span class="print-name">${escapeHtml(item.name)}</span></div></td><td class="print-id">${escapeHtml(item.id)}${item.color ? `<small>${escapeHtml(item.color)}</small>` : ''}</td><td class="print-quantity">× ${item.missingQuantity} of ${item.quantity}</td></tr>`).join('')}</tbody><tfoot><tr><td colspan="3" class="print-page-context">Set ${escapeHtml(state.setId || 'unnumbered set')} · ${escapeHtml(bag.name)}</td></tr></tfoot></table></section>`).join('')}`;
     window.print();
+  }
+  async function shareMissingParts() {
+    const missing = getMissingParts();
+    if (!missing.length) { toast('There are no confirmed missing parts to share.'); return; }
+    const title = `Missing parts — Set ${state.setId || 'unnumbered set'}`;
+    const text = missingListText(missing);
+    try {
+      if (navigator.share) {
+        await navigator.share({ title, text });
+        toast('Missing-parts list shared.');
+      } else if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text);
+        toast('Missing-parts list copied to the clipboard.');
+      } else {
+        throw new Error('Sharing and clipboard access are unavailable in this browser.');
+      }
+    } catch (error) {
+      if (error.name === 'AbortError') return;
+      toast(`Could not share the missing-parts list: ${error.message || 'sharing is unavailable.'}`);
+    }
+  }
+  function updateCount(item, action) {
+    BrickReading.updateCount(item, action);
+    persist();
+    render();
+  }
+  function stopQrCamera() {
+    qrScanSession++;
+    if (qrAnimationFrame !== null) cancelAnimationFrame(qrAnimationFrame);
+    qrAnimationFrame = null;
+    qrCameraStream?.getTracks().forEach((track) => track.stop());
+    qrCameraStream = null;
+    els.qrVideo.srcObject = null;
+  }
+  async function importQrText(text, confirmOverwrite = false) {
+    const imported = await BrickQRTransfer.decode(text);
+    if (confirmOverwrite && state.inventory.length) {
+      const setLabel = imported.setId ? `Set ${imported.setId}` : 'This inventory';
+      if (!confirm(`Import ${setLabel} and replace the current set, bags, and assignments?`)) {
+        toast('QR import cancelled.');
+        return;
+      }
+    }
+    stopQrCamera();
+    if (els.qrDialog.open) els.qrDialog.close();
+    state = imported;
+    selected.clear(); lastSelectedKey = null; resetFacets();
+    els.setNumber.value = state.setId;
+    persist(); render();
+    els.connectionHint.textContent = `${state.inventory.length} part entries imported from QR.`;
+    if (state.setId && hasConfiguredInventorySource()) {
+      try {
+        const enriched = await enrichImportedParts(state.setId, state.inventory);
+        toast(`QR imported. Part details loaded for ${enriched} of ${state.inventory.length} entries.`);
+      } catch (error) {
+        toast(`QR imported without API details: ${error.message || 'The API could not be reached.'}`);
+      }
+    } else {
+      toast('QR imported. No API key is needed; part names and photos were not included.');
+    }
+  }
+  async function scanVideoFrame(timestamp) {
+    if (!qrCameraStream || !els.qrDialog.open) return;
+    if (timestamp - lastQrScanAt < 120) {
+      qrAnimationFrame = requestAnimationFrame(scanVideoFrame);
+      return;
+    }
+    lastQrScanAt = timestamp;
+    if (els.qrVideo.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA && els.qrVideo.videoWidth) {
+      let result = null;
+      if (nativeQrDetector) {
+        try {
+          const detections = await nativeQrDetector.detect(els.qrVideo);
+          if (detections[0]?.rawValue) result = { data: detections[0].rawValue };
+        } catch { nativeQrDetector = null; }
+      }
+      if (!els.qrDialog.open) return;
+      if (!result) {
+        const scale = Math.min(1, 1280 / Math.max(els.qrVideo.videoWidth, els.qrVideo.videoHeight));
+        const width = Math.round(els.qrVideo.videoWidth * scale), height = Math.round(els.qrVideo.videoHeight * scale);
+        if (qrScanCanvas.width !== width || qrScanCanvas.height !== height) {
+          qrScanCanvas.width = width; qrScanCanvas.height = height;
+        }
+        const context = qrScanCanvas.getContext('2d', { willReadFrequently: true });
+        context.drawImage(els.qrVideo, 0, 0, qrScanCanvas.width, qrScanCanvas.height);
+        const image = context.getImageData(0, 0, qrScanCanvas.width, qrScanCanvas.height);
+        result = jsQR(image.data, image.width, image.height, { inversionAttempts: 'dontInvert' });
+      }
+      if (result?.data && result.data !== lastScannedQr) {
+        lastScannedQr = result.data;
+        els.qrStatus.textContent = 'QR found. Importing…';
+        try { await importQrText(result.data); return; }
+        catch (error) { els.qrStatus.textContent = error.message || 'This QR code could not be imported.'; }
+      }
+    }
+    if (!els.qrDialog.open) return;
+    qrAnimationFrame = requestAnimationFrame(scanVideoFrame);
+  }
+  async function openQrScanner() {
+    lastScannedQr = '';
+    lastQrScanAt = 0;
+    const session = ++qrScanSession;
+    els.qrDialog.showModal();
+    nativeQrDetector = null;
+    if (typeof BarcodeDetector === 'function') {
+      try {
+        const formats = await BarcodeDetector.getSupportedFormats();
+        if (formats.includes('qr_code')) nativeQrDetector = new BarcodeDetector({ formats: ['qr_code'] });
+      } catch { /* Use the bundled decoder when native QR detection is unavailable. */ }
+    }
+    if (session !== qrScanSession || !els.qrDialog.open) return;
+    if (!navigator.mediaDevices?.getUserMedia) {
+      els.qrStatus.textContent = 'Camera scanning is unavailable here. Choose an image of the QR code instead.';
+      return;
+    }
+    try {
+      els.qrStatus.textContent = 'Requesting camera access…';
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' } } });
+      if (session !== qrScanSession || !els.qrDialog.open) {
+        stream.getTracks().forEach((track) => track.stop());
+        return;
+      }
+      qrCameraStream = stream;
+      els.qrVideo.srcObject = qrCameraStream;
+      await els.qrVideo.play();
+      els.qrStatus.textContent = 'Point the camera at a Brick QR code. Camera processing stays on this device.';
+      qrAnimationFrame = requestAnimationFrame(scanVideoFrame);
+    } catch (error) {
+      stopQrCamera();
+      els.qrStatus.textContent = `Camera unavailable: ${error.message || 'allow camera access or choose a QR image.'}`;
+    }
+  }
+  async function importQrImage(file) {
+    if (!file) return;
+    try {
+      const bitmap = await createImageBitmap(file);
+      const canvas = document.createElement('canvas');
+      const scale = Math.min(1, 2000 / Math.max(bitmap.width, bitmap.height));
+      canvas.width = Math.round(bitmap.width * scale); canvas.height = Math.round(bitmap.height * scale);
+      const context = canvas.getContext('2d', { willReadFrequently: true });
+      context.drawImage(bitmap, 0, 0);
+      bitmap.close();
+      const image = context.getImageData(0, 0, canvas.width, canvas.height);
+      const result = jsQR(image.data, image.width, image.height, { inversionAttempts: 'dontInvert' });
+      if (!result) throw new Error('No QR code found in that image.');
+      await importQrText(result.data);
+    } catch (error) {
+      els.qrStatus.textContent = error.message || 'The QR image could not be read.';
+    } finally {
+      els.qrImage.value = '';
+    }
   }
   function syncSettingsForm() {
     els.provider.value = settings.provider; els.apiKey.value = settings.apiKey; els.apiUrl.value = settings.apiUrl; els.customToken.value = settings.customToken;
@@ -494,6 +770,14 @@
     if (!event.target.closest('.set-search-control')) closeSetSuggestions();
   });
   els.addBag.addEventListener('click', addBag);
+  els.modeToggle.addEventListener('click', () => {
+    mode = mode === 'read' ? 'edit' : 'read';
+    selected.clear();
+    lastSelectedKey = null;
+    render();
+  });
+  els.printMissing.addEventListener('click', printMissingParts);
+  els.shareMissing.addEventListener('click', shareMissingParts);
   els.bagList.addEventListener('click', (event) => {
     const del = event.target.closest('[data-delete-bag]');
     if (del) { deleteBag(del.dataset.deleteBag); return; }
@@ -549,6 +833,7 @@
     render();
   });
   els.grid.addEventListener('dragstart', (event) => {
+    if (mode !== 'edit') return;
     const card = event.target.closest('.part-card'); if (!card || !event.dataTransfer) return;
     const key = card.querySelector('[data-select]').dataset.select;
     const keys = selected.has(key) ? [...selected] : [key];
@@ -577,7 +862,7 @@
     lastSelectedKey = null; persist(); render(); toast(`Moved ${moved} part entr${moved === 1 ? 'y' : 'ies'}.`);
   });
   els.grid.addEventListener('pointerdown', (event) => {
-    if (event.pointerType !== 'touch' || !event.isPrimary) return;
+    if (mode !== 'edit' || event.pointerType !== 'touch' || !event.isPrimary) return;
     const card = event.target.closest('.part-card'); if (!card) return;
     const key = card.querySelector('[data-select]').dataset.select;
     touchRangePointerId = event.pointerId;
@@ -619,6 +904,13 @@
   });
   els.grid.addEventListener('click', (event) => {
     const card = event.target.closest('.part-card'); if (!card) return;
+    if (mode === 'read') {
+      const control = event.target.closest('[data-count-action]');
+      if (!control) return;
+      const item = state.inventory.find((part) => part.key === control.dataset.countKey);
+      if (item) updateCount(item, control.dataset.countAction);
+      return;
+    }
     const key = card.querySelector('[data-select]').dataset.select;
     if (suppressedTouchClickKey) {
       const suppress = key === suppressedTouchClickKey;
@@ -651,6 +943,9 @@
   });
   els.exportButton.addEventListener('click', exportMarkdown);
   els.importButton.addEventListener('click', () => els.importFile.click());
+  els.importQrButton.addEventListener('click', openQrScanner);
+  els.qrDialog.addEventListener('close', stopQrCamera);
+  els.qrImage.addEventListener('change', () => importQrImage(els.qrImage.files[0]));
   els.importFile.addEventListener('change', async () => {
     const file = els.importFile.files[0]; if (!file) return;
     try {
@@ -676,5 +971,12 @@
   renderSetSuggestions();
   els.connectionHint.textContent = settings.provider === 'rebrickable' ? (settings.apiKey ? 'Rebrickable API configured.' : 'Add a Rebrickable API key in Settings.') : (settings.apiUrl ? 'Custom API configured.' : 'Configure a custom API URL in Settings.');
   render();
+  const incomingQrPayload = BrickQRTransfer.urlPayloadFromHash(location.hash);
+  if (incomingQrPayload) {
+    history.replaceState(null, '', `${location.pathname}${location.search}`);
+    importQrText(`BRICKQR2:${incomingQrPayload}`, true).catch((error) => {
+      toast(`QR link could not be imported: ${error.message || 'invalid transfer.'}`);
+    });
+  }
   if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('./sw.js').catch(() => {});
 })();

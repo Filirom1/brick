@@ -14,10 +14,12 @@
   <header class="topbar">
     <a class="brand" href="#" aria-label="Brick home"><span class="brand-mark">B</span><span>brick<span class="brand-dot">.</span></span></a>
     <div class="topbar-actions">
-      <button class="button button-quiet" id="import-button" type="button" title="Import a Markdown file">↥ <span>Import</span></button>
-      <button class="button button-quiet" id="export-button" type="button" title="Export as Markdown">↧ <span>Export</span></button>
-      <button class="button button-quiet" id="print-button" type="button" title="Print bag lists">⎙ <span>Print</span></button>
-      <button class="icon-button" id="settings-button" type="button" aria-label="Settings" title="Settings">⚙</button>
+      <button class="button button-quiet editor-only" id="import-button" type="button" title="Import a Markdown file">↥ <span>Import</span></button>
+      <button class="button button-quiet editor-only" id="import-qr-button" type="button" title="Import from a QR code">▦ <span>QR</span></button>
+      <button class="button button-quiet editor-only" id="export-button" type="button" title="Export as Markdown">↧ <span>Export</span></button>
+      <button class="button button-quiet editor-only" id="print-button" type="button" title="Print bag lists">⎙ <span>Print</span></button>
+      <button class="icon-button editor-only" id="settings-button" type="button" aria-label="Settings" title="Settings">⚙</button>
+      <button id="mode-toggle" class="button button-primary mode-button" type="button" aria-pressed="false">Edit inventory</button>
       <input id="import-file" type="file" accept=".md,.markdown,text/markdown,text/plain" hidden>
     </div>
   </header>
@@ -29,7 +31,7 @@
         <h1>One set at a time<span class="accent">.</span></h1>
         <p class="intro">Find every part, build your bags, and keep track of your sorting.</p>
       </div>
-      <div class="set-search">
+      <div class="set-search editor-only">
         <label for="set-number">Set number</label>
         <div class="set-search-control">
           <div class="search-control">
@@ -45,7 +47,7 @@
 
     <section class="workspace" aria-live="polite">
       <aside class="sidebar">
-        <div class="sidebar-heading"><h2>Bags</h2><button id="add-bag" class="icon-button add-button" type="button" aria-label="Create a bag" title="Create a bag">+</button></div>
+        <div class="sidebar-heading"><h2>Bags</h2><button id="add-bag" class="icon-button add-button editor-only" type="button" aria-label="Create a bag" title="Create a bag">+</button></div>
         <p class="sidebar-subtitle" id="bag-set-label">No set loaded</p>
         <nav id="bag-list" class="bag-list" aria-label="Bag list"></nav>
         <div class="sidebar-footer"><span class="status-dot"></span><span id="save-status">Saved on this device</span></div>
@@ -56,32 +58,41 @@
           <div class="parts-title"><div><p class="eyebrow">INVENTORY</p><h2 id="parts-heading">Parts</h2></div><span id="parts-count" class="count-pill">0 parts</span></div>
           <div class="toolbar-controls">
             <label class="search-input"><span aria-hidden="true">⌕</span><input id="filter-input" type="search" placeholder="Search parts…" aria-label="Search parts"></label>
-            <select id="sort-select" aria-label="Sort parts">
-              <option value="name">Name</option>
-              <option value="id">Part ID</option>
-              <option value="quantity">Piece count</option>
-              <option value="color">Color</option>
-              <option value="size" title="Estimated from dimensions in the part name">Estimated size</option>
-            </select>
-            <select id="sort-secondary" aria-label="Secondary sort criterion">
-              <option value="">Then by…</option>
-              <option value="name">Name</option>
-              <option value="id">Part ID</option>
-              <option value="quantity">Piece count</option>
-              <option value="color">Color</option>
-              <option value="size">Estimated size</option>
-            </select>
-            <button id="sort-direction" class="sort-direction" type="button" aria-label="Reverse sort order (currently ascending)" title="Ascending order">↑</button>
+            <div class="sort-controls editor-only">
+              <select id="sort-select" aria-label="Sort parts">
+                <option value="name">Name</option>
+                <option value="id">Part ID</option>
+                <option value="quantity">Piece count</option>
+                <option value="color">Color</option>
+                <option value="size" title="Estimated from dimensions in the part name">Estimated size</option>
+              </select>
+              <select id="sort-secondary" aria-label="Secondary sort criterion">
+                <option value="">Then by…</option>
+                <option value="name">Name</option>
+                <option value="id">Part ID</option>
+                <option value="quantity">Piece count</option>
+                <option value="color">Color</option>
+                <option value="size">Estimated size</option>
+              </select>
+              <button id="sort-direction" class="sort-direction" type="button" aria-label="Reverse sort order (currently ascending)" title="Ascending order">↑</button>
+            </div>
           </div>
         </div>
-        <div class="selection-tools"><p id="selection-hint" class="interaction-hint" hidden>Shift-click a part to select a range, or drag parts onto a bag. Use facets to explore and filter values.</p><button id="select-all" class="text-button" type="button" hidden>Select all</button></div>
-        <div id="selection-bar" class="selection-bar" hidden>
+        <div class="reading-actions">
+          <p id="missing-summary" class="reading-summary" role="status" aria-live="polite"></p>
+          <div class="reading-action-buttons">
+            <button id="print-missing-button" class="button button-quiet" type="button">Print missing list</button>
+            <button id="share-missing-button" class="button button-primary" type="button">Share missing list</button>
+          </div>
+        </div>
+        <div class="selection-tools editor-only"><p id="selection-hint" class="interaction-hint" hidden>Shift-click a part to select a range, or drag parts onto a bag. Use facets to explore and filter values.</p><button id="select-all" class="text-button" type="button" hidden>Select all</button></div>
+        <div id="selection-bar" class="selection-bar editor-only" hidden>
           <span><strong id="selection-count">0</strong> selected</span>
           <select id="assign-bag" aria-label="Choose a bag"><option value="">Move to…</option></select>
           <button id="assign-button" class="button button-dark" type="button">Assign</button>
           <button id="clear-selection" class="text-button" type="button">Clear selection</button>
         </div>
-        <section id="facet-panel" class="facet-panel" aria-label="Filter facets" hidden>
+        <section id="facet-panel" class="facet-panel editor-only" aria-label="Filter facets" hidden>
           <div class="facet-heading"><div><strong>Facets</strong><span>Multi-select within a group · counts = pieces</span></div><button id="toggle-facets" class="text-button" type="button" aria-expanded="true" aria-controls="facets-content">Collapse −</button></div>
           <div id="facets-content" class="facets-grid">
             <section class="facet-group"><h3>Color</h3><div id="color-facets" class="facet-options"></div></section>
@@ -93,7 +104,7 @@
         <div id="empty-state" class="empty-state">
           <div class="empty-illustration" aria-hidden="true"><span>▱</span><i>✦</i></div>
           <h3>Ready to sort?</h3>
-          <p>Enter a set number to load its inventory, or import a Markdown file.</p>
+          <p>Choose Edit inventory to load a set or import a Markdown file.</p>
         </div>
         <div id="loading-state" class="loading-state" hidden><span class="spinner"></span><span>Loading parts…</span></div>
       </section>
@@ -122,8 +133,26 @@
       <div class="dialog-actions"><button class="button button-quiet" value="cancel">Cancel</button><button id="save-settings" class="button button-primary" value="save">Save</button></div>
     </form>
   </dialog>
+  <dialog id="qr-import-dialog" class="qr-import-dialog">
+    <div class="dialog-heading">
+      <div><p class="eyebrow">IMPORT</p><h2>Scan a Brick QR code</h2></div>
+      <form method="dialog"><button class="icon-button" aria-label="Close">×</button></form>
+    </div>
+    <p class="dialog-intro">This replaces the current set with the set, bags, and assignments in the QR. Scanning is processed on this device.</p>
+    <video id="qr-video" autoplay muted playsinline aria-label="Camera preview for QR scanning"></video>
+    <p id="qr-scan-status" class="qr-scan-status" role="status" aria-live="polite">Starting camera…</p>
+    <div class="qr-import-actions">
+      <label class="button button-quiet" for="qr-image-file">Choose a QR image</label>
+      <input id="qr-image-file" type="file" accept="image/*" capture="environment" hidden>
+      <form method="dialog"><button class="button button-quiet">Cancel</button></form>
+    </div>
+  </dialog>
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
   <section id="print-area" aria-label="Printable part list"></section>
+  <script src="vendor/qrcode.js" defer></script>
+  <script src="vendor/jsQR.min.js" defer></script>
+  <script src="qr-transfer.js" defer></script>
+  <script src="reading-progress.js" defer></script>
   <script src="app.js" defer></script>
 </body>
 </html>
