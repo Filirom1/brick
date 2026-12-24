@@ -31,11 +31,15 @@
       </div>
       <div class="set-search">
         <label for="set-number">Set number</label>
-        <div class="search-control">
-          <input id="set-number" type="text" placeholder="e.g. 10297-1" autocomplete="off" spellcheck="false">
-          <button id="load-set" class="button button-primary" type="button">Load <span aria-hidden="true">→</span></button>
+        <div class="set-search-control">
+          <div class="search-control">
+            <input id="set-number" type="text" placeholder="e.g. 10297-1" autocomplete="off" spellcheck="false" role="combobox" aria-autocomplete="list" aria-controls="set-suggestions" aria-expanded="false">
+            <button id="load-set" class="button button-primary" type="button">Load <span aria-hidden="true">→</span></button>
+          </div>
+          <div id="set-suggestions" class="set-suggestions" role="listbox" aria-label="Set suggestions" hidden></div>
         </div>
         <p class="helper" id="connection-hint">Configure an API in Settings to get started.</p>
+        <p class="helper" id="set-suggestion-hint" hidden></p>
       </div>
     </section>
 
@@ -78,7 +82,7 @@
           <button id="clear-selection" class="text-button" type="button">Clear selection</button>
         </div>
         <section id="facet-panel" class="facet-panel" aria-label="Filter facets" hidden>
-          <div class="facet-heading"><div><strong>Facets</strong><span>Multi-select within a group · counts = part entries</span></div><button id="toggle-facets" class="text-button" type="button" aria-expanded="true" aria-controls="facets-content">Collapse −</button></div>
+          <div class="facet-heading"><div><strong>Facets</strong><span>Multi-select within a group · counts = pieces</span></div><button id="toggle-facets" class="text-button" type="button" aria-expanded="true" aria-controls="facets-content">Collapse −</button></div>
           <div id="facets-content" class="facets-grid">
             <section class="facet-group"><h3>Color</h3><div id="color-facets" class="facet-options"></div></section>
             <section class="facet-group"><h3>Estimated size</h3><div id="size-facets" class="facet-options"></div></section>

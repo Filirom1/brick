@@ -3,7 +3,7 @@
   const defaultSettings = { provider: 'rebrickable', apiKey: '', apiUrl: '', customToken: '' };
   const $ = (id) => document.getElementById(id);
   const els = {
-    setNumber: $('set-number'), loadSet: $('load-set'), connectionHint: $('connection-hint'), bagSetLabel: $('bag-set-label'), bagList: $('bag-list'),
+    setNumber: $('set-number'), loadSet: $('load-set'), setSuggestions: $('set-suggestions'), connectionHint: $('connection-hint'), suggestionHint: $('set-suggestion-hint'), bagSetLabel: $('bag-set-label'), bagList: $('bag-list'),
     addBag: $('add-bag'), partsHeading: $('parts-heading'), partsCount: $('parts-count'), filter: $('filter-input'), sort: $('sort-select'), sortSecondary: $('sort-secondary'), sortDirection: $('sort-direction'),
     grid: $('parts-grid'), empty: $('empty-state'), loading: $('loading-state'), selectionBar: $('selection-bar'), selectionCount: $('selection-count'),
     selectionHint: $('selection-hint'), selectAll: $('select-all'), facetPanel: $('facet-panel'), facetsContent: $('facets-content'), facetToggle: $('toggle-facets'), colorFacets: $('color-facets'), sizeFacets: $('size-facets'), quantityFacets: $('quantity-facets'),
@@ -14,12 +14,22 @@
   };
   let state = { setId: '', setName: '', inventory: [], bags: [], activeBag: 'all' };
   let settings = { ...defaultSettings };
+  let remoteSetSuggestions = [];
+  let setSuggestionTimer = null;
+  let setSuggestionController = null;
+  let activeSetSuggestion = -1;
+  let setSuggestionOpen = false;
   let selected = new Set();
   let selectedFacets = { color: new Set(), size: new Set(), quantity: new Set() };
   let lastSelectedKey = null;
   let facetsCollapsed = false;
   let sortDirection = 'asc';
   let toastTimer;
+  let touchRangeTimer = null;
+  let touchRangePointerId = null;
+  let touchRangeOrigin = null;
+  let suppressedTouchClickKey = null;
+  let suppressedTouchClickTimer = null;
 
   try {
     const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}');
@@ -30,6 +40,89 @@
   function persist() {
     localStorage.setItem(STORAGE_KEY, JSON.stringify({ state, settings }));
     $('save-status').textContent = 'Saved on this device';
+  }
+  function renderSetSuggestions() {
+    els.setSuggestions.innerHTML = remoteSetSuggestions.map((item, index) => {
+      const image = safeImage(item.set_img_url);
+      const imageContent = image
+        ? `<img src="${escapeHtml(image)}" alt="" loading="lazy" onerror="this.hidden=true;this.nextElementSibling.hidden=false">`
+        : '';
+      return `<button id="set-suggestion-${index}" class="set-suggestion ${index === activeSetSuggestion ? 'active' : ''}" type="button" role="option" tabindex="-1" aria-selected="${index === activeSetSuggestion}" data-set-suggestion="${escapeHtml(item.set_num)}">
+        <span class="set-suggestion-image">${imageContent}<span class="set-suggestion-fallback" ${image ? 'hidden' : ''}>▱</span></span>
+        <span class="set-suggestion-copy"><strong>${escapeHtml(item.name)}</strong><small>${escapeHtml(item.set_num)} · ${item.year || 'Year unknown'} · ${item.num_parts ?? '?'} parts</small></span>
+      </button>`;
+    }).join('');
+    els.setSuggestions.hidden = !setSuggestionOpen || remoteSetSuggestions.length === 0;
+    els.setNumber.setAttribute('aria-expanded', String(!els.setSuggestions.hidden));
+    if (activeSetSuggestion >= 0 && !els.setSuggestions.hidden) {
+      els.setNumber.setAttribute('aria-activedescendant', `set-suggestion-${activeSetSuggestion}`);
+    } else {
+      els.setNumber.removeAttribute('aria-activedescendant');
+    }
+  }
+  function closeSetSuggestions() {
+    setSuggestionOpen = false;
+    activeSetSuggestion = -1;
+    renderSetSuggestions();
+  }
+  function scheduleSetSuggestions(query) {
+    clearTimeout(setSuggestionTimer);
+    setSuggestionController?.abort();
+    setSuggestionController = null;
+    remoteSetSuggestions = [];
+    activeSetSuggestion = -1;
+    const term = query.trim();
+    if (settings.provider !== 'rebrickable' || !settings.apiKey.trim() || term.length < 2) {
+      setSuggestionOpen = false;
+      renderSetSuggestions();
+      els.suggestionHint.hidden = true;
+      return;
+    }
+    setSuggestionOpen = true;
+    renderSetSuggestions();
+    setSuggestionTimer = setTimeout(async () => {
+      const controller = new AbortController();
+      setSuggestionController = controller;
+      try {
+        const url = `https://rebrickable.com/api/v3/lego/sets/?search=${encodeURIComponent(term)}&page_size=10`;
+        const response = await fetch(url, { headers: { Authorization: `key ${settings.apiKey.trim()}` }, signal: controller.signal });
+        if (!response.ok) throw new Error(`Rebrickable API error (${response.status}).`);
+        const data = await response.json();
+        if (!Array.isArray(data.results)) throw new Error('Unrecognized Rebrickable suggestions response.');
+        if (controller.signal.aborted || els.setNumber.value.trim() !== term) return;
+        const normalizedTerm = term.toLocaleLowerCase('en');
+        remoteSetSuggestions = data.results
+          .filter((item) => {
+            const setNum = String(item?.set_num || '').toLocaleLowerCase('en');
+            const name = String(item?.name || '').toLocaleLowerCase('en');
+            return setNum && name && (setNum.startsWith(normalizedTerm) || name.includes(normalizedTerm));
+          })
+          .slice(0, 10)
+          .map((item) => ({
+            set_num: String(item.set_num),
+            name: String(item.name),
+            set_img_url: String(item.set_img_url || ''),
+            year: item.year,
+            num_parts: item.num_parts,
+          }));
+        activeSetSuggestion = -1;
+        renderSetSuggestions();
+        els.suggestionHint.hidden = true;
+      } catch (error) {
+        if (error.name === 'AbortError' || els.setNumber.value.trim() !== term) return;
+        remoteSetSuggestions = [];
+        renderSetSuggestions();
+        els.suggestionHint.textContent = `Set suggestions unavailable: ${error.message || 'Check the API key and connection.'}`;
+        els.suggestionHint.hidden = false;
+      } finally {
+        if (setSuggestionController === controller) setSuggestionController = null;
+      }
+    }, 350);
+  }
+  function chooseSetSuggestion(setId) {
+    els.setNumber.value = setId;
+    closeSetSuggestions();
+    els.setNumber.focus();
   }
   function toast(message) {
     els.toast.textContent = message;
@@ -67,13 +160,14 @@
   function render() {
     els.bagSetLabel.textContent = displaySet();
     els.partsHeading.textContent = state.setId ? (state.setName || `Set ${state.setId}`) : 'Parts';
+    const bagSymbols = ['▱', '◇', '△', '○', '☆', '⬡', '◈', '▤', '▣', '⬟'];
     const navItems = [
-      { id: 'all', name: 'All parts', symbol: '▦', count: state.inventory.length },
-      { id: 'unassigned', name: 'Unsorted', symbol: '○', count: state.inventory.filter((item) => !item.bagId).length },
-      ...state.bags.map((bag) => ({ ...bag, symbol: '▱', count: state.inventory.filter((item) => item.bagId === bag.id).length })),
+      { id: 'all', name: 'All parts', symbol: '▦', count: totalQuantity(state.inventory) },
+      { id: 'unassigned', name: 'Unsorted', symbol: '○', count: totalQuantity(state.inventory.filter((item) => !item.bagId)) },
+      ...state.bags.map((bag, index) => ({ ...bag, symbol: bagSymbols[index % bagSymbols.length], count: totalQuantity(state.inventory.filter((item) => item.bagId === bag.id)) })),
     ];
-    els.bagList.innerHTML = navItems.map((bag) => `<div class="bag-row"><button class="bag-item ${state.activeBag === bag.id ? 'active' : ''}" data-bag="${escapeHtml(bag.id)}" type="button"><span class="bag-symbol">${bag.symbol}</span><span class="bag-name">${escapeHtml(bag.name)}</span><span class="bag-count">${bag.count}</span></button>${state.bags.some((item) => item.id === bag.id) ? `<button class="delete-bag" data-delete-bag="${escapeHtml(bag.id)}" title="Delete ${escapeHtml(bag.name)}" aria-label="Delete ${escapeHtml(bag.name)}">×</button>` : ''}</div>`).join('');
-    const options = [`<option value="">Move to…</option>`, `<option value="__unassigned__">Unsorted</option>`, ...state.bags.map((bag) => `<option value="${escapeHtml(bag.id)}">${escapeHtml(bag.name)}</option>`)].join('');
+    els.bagList.innerHTML = navItems.map((bag) => `<div class="bag-row"><button class="bag-item ${state.activeBag === bag.id ? 'active' : ''}" data-bag="${escapeHtml(bag.id)}" type="button"><span class="bag-symbol">${bag.symbol}</span><span class="bag-name" ${bag.id !== 'all' && bag.id !== 'unassigned' ? `contenteditable="plaintext-only" data-edit-bag="${escapeHtml(bag.id)}" aria-label="Rename bag" title="Click to rename"` : ''}>${escapeHtml(bag.name)}</span><span class="bag-count">${bag.count}</span></button>${state.bags.some((item) => item.id === bag.id) ? `<button class="delete-bag" data-delete-bag="${escapeHtml(bag.id)}" title="Delete ${escapeHtml(bag.name)}" aria-label="Delete ${escapeHtml(bag.name)}">×</button>` : ''}</div>`).join('');
+    const options = [`<option value="">Move to…</option>`, `<option value="__create_bag__">Create a new bag…</option>`, `<option value="__unassigned__">Unsorted</option>`, ...state.bags.map((bag) => `<option value="${escapeHtml(bag.id)}">${escapeHtml(bag.name)}</option>`)].join('');
     els.assignBag.innerHTML = options;
     const search = els.filter.value.trim().toLocaleLowerCase('en');
     const inActiveBag = (item) => state.activeBag === 'all' || (state.activeBag === 'unassigned' ? !item.bagId : item.bagId === state.activeBag);
@@ -82,7 +176,7 @@
       const counts = new Map();
       for (const item of bagItems) {
         const value = facetValue(item, type);
-        counts.set(value, (counts.get(value) || 0) + 1);
+        counts.set(value, (counts.get(value) || 0) + (Number(item.quantity) || 0));
       }
       let values = [...counts.entries()];
       const compareNames = (a, b) => a[0] === '__missing__' ? 1 : b[0] === '__missing__' ? -1 : facetLabel(type, a[0]).localeCompare(facetLabel(type, b[0]), 'en', { numeric: type === 'size' });
@@ -217,7 +311,28 @@
     }
     return [...merged.values()];
   }
+  function hasConfiguredInventorySource() {
+    return settings.provider === 'rebrickable'
+      ? Boolean(settings.apiKey.trim())
+      : Boolean(settings.apiUrl.trim() && settings.apiUrl.includes('{set}'));
+  }
+  async function enrichImportedParts(setId, importedItems) {
+    const apiItems = await fetchInventory(setId);
+    const apiItemById = new Map();
+    for (const item of apiItems) if (!apiItemById.has(item.id)) apiItemById.set(item.id, item);
+    let enriched = 0;
+    for (const item of importedItems) {
+      const apiItem = apiItemById.get(item.id);
+      if (!apiItem) continue;
+      item.name = apiItem.name || item.name;
+      item.image = apiItem.image || item.image;
+      enriched++;
+    }
+    if (state.inventory === importedItems) { persist(); render(); }
+    return enriched;
+  }
   async function loadSet() {
+    closeSetSuggestions();
     const setId = els.setNumber.value.trim();
     if (!setId) { toast('Enter a set number.'); els.setNumber.focus(); return; }
     els.loadSet.disabled = true;
@@ -246,7 +361,7 @@
     const name = prompt('Bag name', suggested)?.trim();
     if (!name) return;
     const bag = { id: `bag-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, name };
-    state.bags.push(bag); state.activeBag = bag.id; selected.clear(); lastSelectedKey = null; resetFacets(); persist(); render();
+    state.bags.push(bag); persist(); render(); els.assignBag.value = bag.id;
   }
   function assignSelected() {
     if (!selected.size) return;
@@ -254,6 +369,20 @@
     if (!target) { toast('Choose a destination bag.'); return; }
     for (const item of state.inventory) if (selected.has(item.key)) item.bagId = target === '__unassigned__' ? '' : target;
     const count = selected.size; selected.clear(); lastSelectedKey = null; persist(); render(); toast(`Moved ${count} part ${count === 1 ? 'entry' : 'entries'}.`);
+  }
+  function togglePartSelection(key, range) {
+    const shouldSelect = !selected.has(key);
+    const visible = [...els.grid.querySelectorAll('[data-select]')];
+    const end = visible.findIndex((input) => input.dataset.select === key);
+    const start = range && lastSelectedKey ? visible.findIndex((input) => input.dataset.select === lastSelectedKey) : -1;
+    if (start >= 0 && end >= 0) {
+      for (const input of visible.slice(Math.min(start, end), Math.max(start, end) + 1)) {
+        if (shouldSelect) selected.add(input.dataset.select); else selected.delete(input.dataset.select);
+      }
+    } else if (shouldSelect) selected.add(key);
+    else selected.delete(key);
+    lastSelectedKey = key;
+    render();
   }
   function deleteBag(id) {
     const bag = state.bags.find((item) => item.id === id);
@@ -331,19 +460,74 @@
   }
 
   els.loadSet.addEventListener('click', loadSet);
-  els.setNumber.addEventListener('keydown', (event) => { if (event.key === 'Enter') loadSet(); });
+  els.setNumber.addEventListener('input', () => scheduleSetSuggestions(els.setNumber.value));
+  els.setNumber.addEventListener('blur', closeSetSuggestions);
+  els.setNumber.addEventListener('keydown', (event) => {
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      if (els.setSuggestions.hidden) return;
+      event.preventDefault();
+      const direction = event.key === 'ArrowDown' ? 1 : -1;
+      const count = remoteSetSuggestions.length;
+      activeSetSuggestion = (activeSetSuggestion + direction + count) % count;
+      renderSetSuggestions();
+      els.setSuggestions.querySelector(`#set-suggestion-${activeSetSuggestion}`)?.scrollIntoView({ block: 'nearest' });
+    } else if (event.key === 'Escape' && !els.setSuggestions.hidden) {
+      event.preventDefault();
+      closeSetSuggestions();
+    } else if (event.key === 'Enter') {
+      if (!els.setSuggestions.hidden && activeSetSuggestion >= 0) {
+        event.preventDefault();
+        chooseSetSuggestion(remoteSetSuggestions[activeSetSuggestion].set_num);
+      } else {
+        loadSet();
+      }
+    }
+  });
+  els.setSuggestions.addEventListener('pointerdown', (event) => {
+    if (event.target.closest('[data-set-suggestion]')) event.preventDefault();
+  });
+  els.setSuggestions.addEventListener('click', (event) => {
+    const suggestion = event.target.closest('[data-set-suggestion]');
+    if (suggestion) chooseSetSuggestion(suggestion.dataset.setSuggestion);
+  });
+  document.addEventListener('pointerdown', (event) => {
+    if (!event.target.closest('.set-search-control')) closeSetSuggestions();
+  });
   els.addBag.addEventListener('click', addBag);
   els.bagList.addEventListener('click', (event) => {
     const del = event.target.closest('[data-delete-bag]');
     if (del) { deleteBag(del.dataset.deleteBag); return; }
+    const name = event.target.closest('[data-edit-bag]');
+    if (name) {
+      event.stopPropagation();
+      return;
+    }
     const button = event.target.closest('[data-bag]');
     if (button) { state.activeBag = button.dataset.bag; selected.clear(); lastSelectedKey = null; resetFacets(); render(); }
+  });
+  els.bagList.addEventListener('input', (event) => {
+    const nameElement = event.target.closest('[data-edit-bag]');
+    if (!nameElement) return;
+    const bag = state.bags.find((item) => item.id === nameElement.dataset.editBag);
+    const name = nameElement.textContent.replace(/\s+/g, ' ').trim();
+    if (bag && name && name !== bag.name) { bag.name = name; persist(); }
+  });
+  els.bagList.addEventListener('focusout', (event) => {
+    const nameElement = event.target.closest('[data-edit-bag]');
+    if (!nameElement) return;
+    const bag = state.bags.find((item) => item.id === nameElement.dataset.editBag);
+    if (!bag) return;
+    nameElement.textContent = bag.name;
   });
   els.facetPanel.addEventListener('click', (event) => {
     const chip = event.target.closest('[data-facet-type]'); if (!chip) return;
     const values = selectedFacets[chip.dataset.facetType];
     const value = chip.dataset.facetValue;
     if (values.has(value)) values.delete(value); else values.add(value);
+    render();
+    const keys = [...els.grid.querySelectorAll('[data-select]')].map((input) => input.dataset.select);
+    keys.forEach((key) => selected.add(key));
+    if (keys.length) lastSelectedKey = keys.at(-1);
     render();
   });
   els.facetToggle.addEventListener('click', () => { facetsCollapsed = !facetsCollapsed; render(); });
@@ -356,7 +540,7 @@
   });
   document.addEventListener('keydown', (event) => {
     if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== 'a') return;
-    if (event.target.closest?.('input, textarea, select, [contenteditable="true"]')) return;
+    if (event.target.closest?.('input, textarea, select, [contenteditable]')) return;
     const keys = [...els.grid.querySelectorAll('[data-select]')].map((input) => input.dataset.select);
     if (!keys.length) return;
     event.preventDefault();
@@ -392,26 +576,66 @@
     if (!moved) return;
     lastSelectedKey = null; persist(); render(); toast(`Moved ${moved} part entr${moved === 1 ? 'y' : 'ies'}.`);
   });
+  els.grid.addEventListener('pointerdown', (event) => {
+    if (event.pointerType !== 'touch' || !event.isPrimary) return;
+    const card = event.target.closest('.part-card'); if (!card) return;
+    const key = card.querySelector('[data-select]').dataset.select;
+    touchRangePointerId = event.pointerId;
+    touchRangeOrigin = { x: event.clientX, y: event.clientY };
+    touchRangeTimer = setTimeout(() => {
+      touchRangeTimer = null;
+      suppressedTouchClickKey = key;
+      clearTimeout(suppressedTouchClickTimer);
+      suppressedTouchClickTimer = setTimeout(() => { suppressedTouchClickKey = null; }, 1200);
+      togglePartSelection(key, true);
+    }, 550);
+  });
+  document.addEventListener('pointermove', (event) => {
+    if (event.pointerId !== touchRangePointerId || !touchRangeTimer || !touchRangeOrigin) return;
+    if (Math.hypot(event.clientX - touchRangeOrigin.x, event.clientY - touchRangeOrigin.y) > 12) {
+      clearTimeout(touchRangeTimer);
+      touchRangeTimer = null;
+      touchRangePointerId = null;
+      touchRangeOrigin = null;
+    }
+  });
+  document.addEventListener('pointerup', (event) => {
+    if (event.pointerId !== touchRangePointerId) return;
+    clearTimeout(touchRangeTimer);
+    touchRangeTimer = null;
+    touchRangePointerId = null;
+    touchRangeOrigin = null;
+  });
+  document.addEventListener('pointercancel', (event) => {
+    if (event.pointerId !== touchRangePointerId) return;
+    clearTimeout(touchRangeTimer);
+    touchRangeTimer = null;
+    touchRangePointerId = null;
+    touchRangeOrigin = null;
+  });
+  els.grid.addEventListener('contextmenu', (event) => {
+    const key = event.target.closest('.part-card')?.querySelector('[data-select]')?.dataset.select;
+    if (key && key === suppressedTouchClickKey) event.preventDefault();
+  });
   els.grid.addEventListener('click', (event) => {
     const card = event.target.closest('.part-card'); if (!card) return;
-    const checkbox = card.querySelector('[data-select]');
-    const key = checkbox.dataset.select;
-    const shouldSelect = !selected.has(key);
-    const visible = [...els.grid.querySelectorAll('[data-select]')];
-    const end = visible.findIndex((input) => input.dataset.select === key);
-    const start = event.shiftKey && lastSelectedKey ? visible.findIndex((input) => input.dataset.select === lastSelectedKey) : -1;
+    const key = card.querySelector('[data-select]').dataset.select;
+    if (suppressedTouchClickKey) {
+      const suppress = key === suppressedTouchClickKey;
+      clearTimeout(suppressedTouchClickTimer);
+      suppressedTouchClickKey = null;
+      if (suppress) { event.preventDefault(); return; }
+    }
     event.preventDefault();
-    if (start >= 0 && end >= 0) {
-      for (const input of visible.slice(Math.min(start, end), Math.max(start, end) + 1)) {
-        if (shouldSelect) selected.add(input.dataset.select); else selected.delete(input.dataset.select);
-      }
-    } else if (shouldSelect) selected.add(key);
-    else selected.delete(key);
-    lastSelectedKey = key;
-    render();
+    togglePartSelection(key, event.shiftKey);
   });
   els.filter.addEventListener('input', render); els.sort.addEventListener('change', render);
   els.sortDirection.addEventListener('click', () => { sortDirection = sortDirection === 'asc' ? 'desc' : 'asc'; render(); });
+  els.assignBag.addEventListener('change', () => {
+    if (els.assignBag.value !== '__create_bag__') return;
+    els.assignBag.value = '';
+    addBag();
+  });
   els.assign.addEventListener('click', assignSelected);
   els.clearSelection.addEventListener('click', () => { selected.clear(); lastSelectedKey = null; render(); });
   els.settingsButton.addEventListener('click', () => { syncSettingsForm(); els.settingsDialog.showModal(); });
@@ -421,6 +645,7 @@
     event.preventDefault();
     settings = { provider: els.provider.value, apiKey: els.apiKey.value.trim(), apiUrl: els.apiUrl.value.trim(), customToken: els.customToken.value.trim() };
     persist(); els.settingsDialog.close();
+    scheduleSetSuggestions(els.setNumber.value);
     els.connectionHint.textContent = settings.provider === 'rebrickable' ? (settings.apiKey ? 'Rebrickable API configured.' : 'Add a Rebrickable API key in Settings.') : (settings.apiUrl ? 'Custom API configured.' : 'Configure a custom API URL in Settings.');
     toast('Settings saved.');
   });
@@ -428,13 +653,27 @@
   els.importButton.addEventListener('click', () => els.importFile.click());
   els.importFile.addEventListener('change', async () => {
     const file = els.importFile.files[0]; if (!file) return;
-    try { importMarkdown(await file.text()); toast('Inventory imported.'); }
+    try {
+      importMarkdown(await file.text());
+      const importedItems = state.inventory, importedSetId = state.setId;
+      if (!importedSetId || !hasConfiguredInventorySource()) {
+        toast('Inventory imported. Configure an API to load part photos.');
+      } else {
+        try {
+          const enriched = await enrichImportedParts(importedSetId, importedItems);
+          toast(`Inventory imported. Part details loaded for ${enriched} of ${importedItems.length} entries.`);
+        } catch (error) {
+          toast(`Inventory imported, but API details could not be loaded: ${error.message || 'Check the API connection.'}`);
+        }
+      }
+    }
     catch (error) { toast(error.message); }
     finally { els.importFile.value = ''; }
   });
   els.printButton.addEventListener('click', printInventory);
 
   if (state.setId) els.setNumber.value = state.setId;
+  renderSetSuggestions();
   els.connectionHint.textContent = settings.provider === 'rebrickable' ? (settings.apiKey ? 'Rebrickable API configured.' : 'Add a Rebrickable API key in Settings.') : (settings.apiUrl ? 'Custom API configured.' : 'Configure a custom API URL in Settings.');
   render();
   if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('./sw.js').catch(() => {});
