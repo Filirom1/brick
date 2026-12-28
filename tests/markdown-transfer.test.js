@@ -32,6 +32,13 @@ test('Markdown exports and imports readable part names, colors, quantities, and 
   ]);
 });
 
+test('Markdown export omits spare parts and fails when only spares are present', () => {
+  const spare = { ...state.inventory[0], name: 'Spare part', isSpare: true };
+  const markdown = transfer.serialize({ ...state, inventory: [...state.inventory, spare] });
+  assert.doesNotMatch(markdown, /Spare part/);
+  assert.throws(() => transfer.serialize({ ...state, inventory: [spare] }), /no regular parts/i);
+});
+
 test('Markdown import keeps compatibility with the earlier explicit format', () => {
   const imported = transfer.deserialize('# 10333-1\n\n## Unsorted\n- [ ] element_id: `3001` × 2 · element_ids: `3001,3002`');
   assert.deepEqual(imported.inventory.map(({ id, elementIds, quantity }) => ({ id, elementIds, quantity })), [

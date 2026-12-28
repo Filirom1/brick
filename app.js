@@ -2,12 +2,13 @@
   const STORAGE_KEY = 'brick-organizer-v1';
   const ID_FORMAT = 'element-id-v1';
   const QR_FRAGMENT_STORAGE = 'brick-qr-fragment-';
+  const SPARES_FILTER_ID = '__spares__';
   const defaultSettings = { provider: 'rebrickable', apiKey: '', apiUrl: '', customToken: '' };
   const $ = (id) => document.getElementById(id);
   const els = {
     setNumber: $('set-number'), loadSet: $('load-set'), loadSetLabel: $('load-set-label'), setSuggestions: $('set-suggestions'), connectionHint: $('connection-hint'), apiKeyBanner: $('api-key-banner'), configureApiKey: $('configure-api-key'), suggestionHint: $('set-suggestion-hint'), bagSetLabel: $('bag-set-label'), bagList: $('bag-list'),
     addBag: $('add-bag'), partsHeading: $('parts-heading'), partsCount: $('parts-count'), filter: $('filter-input'), sort: $('sort-select'), sortSecondary: $('sort-secondary'), sortDirection: $('sort-direction'),
-    grid: $('parts-grid'), empty: $('empty-state'), loading: $('loading-state'), selectionBar: $('selection-bar'), selectionCount: $('selection-count'),
+    grid: $('parts-grid'), empty: $('empty-state'), emptyTitle: $('empty-state-title'), emptyText: $('empty-state-text'), loading: $('loading-state'), selectionBar: $('selection-bar'), selectionCount: $('selection-count'),
     modeToggle: $('mode-toggle'), modeSwitch: $('mode-switch'), missingSummary: $('missing-summary'), printMissing: $('print-missing-button'), shareMissing: $('share-missing-button'),
     selectionHint: $('selection-hint'), selectAll: $('select-all'), facetPanel: $('facet-panel'), facetsContent: $('facets-content'), facetToggle: $('toggle-facets'), clearFacets: $('clear-facets'), colorFacets: $('color-facets'), sizeFacets: $('size-facets'), quantityFacets: $('quantity-facets'), designFacets: $('design-facets'),
     finderWidth: $('finder-width'), finderLength: $('finder-length'), finderHeight: $('finder-height'),
@@ -23,8 +24,9 @@
     customToken: $('custom-token'), rebrickableFields: $('rebrickable-fields'), customFields: $('custom-fields'), exportButton: $('export-button'),
     importButton: $('import-button'), importFile: $('import-file'), importQrButton: $('import-qr-button'), qrDialog: $('qr-import-dialog'), qrVideo: $('qr-video'), qrStatus: $('qr-scan-status'), qrImage: $('qr-image-file'), printButton: $('print-button'), printArea: $('print-area'), toast: $('toast'),
   };
-  let state = { setId: '', setName: '', inventory: [], bags: [], activeBag: 'unassigned' };
+  let state = { setId: '', setName: '', inventory: [], bags: [], activeBag: 'all' };
   let mode = 'read';
+  const defaultBagForMode = () => mode === 'read' ? 'all' : 'unassigned';
   let settings = { ...defaultSettings };
   let selectedOtherFacets = { color: new Set(), design: new Set() };
   let facetOtherValues = { color: new Set(), design: new Set() };
@@ -67,6 +69,7 @@
     }
     settings = { ...defaultSettings, ...saved.settings };
   } catch { /* Start fresh if saved data is invalid. */ }
+  state.activeBag = defaultBagForMode();
 
   function persist() {
     localStorage.setItem(STORAGE_KEY, JSON.stringify({ idFormat: ID_FORMAT, state, settings }));
@@ -213,9 +216,9 @@
     if (!dimensions) return null;
     return { label: dimensions.join(' × '), volume: dimensions.reduce((product, value) => product * value, 1), longest: Math.max(...dimensions) };
   }
-  function renderFinderColors() {
+  function renderFinderColors(inventory) {
     const colors = new Map();
-    for (const item of state.inventory) {
+    for (const item of inventory) {
       const key = BrickPartFinder.colorKey(item);
       if (key && !colors.has(key)) colors.set(key, { name: item.color || key, rgb: item.colorRgb });
     }
@@ -337,7 +340,12 @@
   function displaySet() { return state.setId ? `${state.setId}${state.setName ? ` · ${state.setName}` : ''}` : 'No set loaded'; }
   function isFallbackPartName(item) { return item.name === `Part ${item.id}`; }
   function getCountedQuantity(item) { return BrickReading.getCountedQuantity(item); }
-  function getMissingParts() { return BrickReading.getMissingParts(state.inventory); }
+  function getMissingParts() {
+    const inventory = mode === 'edit' && state.activeBag === SPARES_FILTER_ID
+      ? state.inventory.filter((item) => item.isSpare === true)
+      : state.inventory.filter((item) => !item.isSpare);
+    return BrickReading.getMissingParts(inventory);
+  }
   function renderReadingCard(item, match) {
     const imageCandidates = partImageCandidates(item);
     const image = imageCandidates[0] || '';
@@ -390,7 +398,17 @@
   }
   function render() {
     const readMode = mode === 'read';
-    els.apiKeyBanner.hidden = !state.inventory.some(isFallbackPartName) || settings.provider !== 'rebrickable' || Boolean(settings.apiKey.trim());
+    const spareItems = state.inventory.filter((item) => item.isSpare === true);
+    if (readMode && state.activeBag === SPARES_FILTER_ID) state.activeBag = defaultBagForMode();
+    const regularInventory = state.inventory.filter((item) => !item.isSpare);
+    if (state.activeBag === SPARES_FILTER_ID && !spareItems.length) state.activeBag = defaultBagForMode();
+    const visibleInventory = !readMode && state.activeBag === SPARES_FILTER_ID ? spareItems : regularInventory;
+    const onlyHiddenSpares = !regularInventory.length && spareItems.length > 0 && readMode;
+    els.emptyTitle.textContent = onlyHiddenSpares ? 'Only spare parts' : 'Ready to sort?';
+    els.emptyText.textContent = onlyHiddenSpares
+      ? 'Switch to Edit inventory and choose Spare parts under the bags to view them.'
+      : 'Choose Edit inventory to load a set or import a Markdown file.';
+    els.apiKeyBanner.hidden = !visibleInventory.some(isFallbackPartName) || settings.provider !== 'rebrickable' || Boolean(settings.apiKey.trim());
     document.body.classList.toggle('read-mode', readMode);
     els.modeToggle.checked = !readMode;
     els.setNumber.readOnly = readMode;
@@ -400,16 +418,17 @@
     els.partsHeading.textContent = state.setId ? (state.setName || `Set ${state.setId}`) : 'Parts';
     const bagSymbols = ['▱', '◇', '△', '○', '☆', '⬡', '◈', '▤', '▣', '⬟'];
     const navItems = [
-      { id: 'all', name: 'All parts', symbol: '▦', count: totalQuantity(state.inventory) },
-      { id: 'unassigned', name: 'Unsorted', symbol: '○', count: totalQuantity(state.inventory.filter((item) => !item.bagId)) },
-      ...state.bags.map((bag, index) => ({ ...bag, symbol: bagSymbols[index % bagSymbols.length], count: totalQuantity(state.inventory.filter((item) => item.bagId === bag.id)) })),
+      { id: 'all', name: 'All parts', symbol: '▦', count: totalQuantity(regularInventory) },
+      { id: 'unassigned', name: 'Unsorted', symbol: '○', count: totalQuantity(regularInventory.filter((item) => !item.bagId)) },
+      ...state.bags.map((bag, index) => ({ ...bag, symbol: bagSymbols[index % bagSymbols.length], count: totalQuantity(regularInventory.filter((item) => item.bagId === bag.id)) })),
+      ...(!readMode && spareItems.length ? [{ id: SPARES_FILTER_ID, name: 'Spare parts', symbol: '✦', count: totalQuantity(spareItems) }] : []),
     ];
-    els.bagList.innerHTML = navItems.map((bag) => `<div class="bag-row"><button class="bag-item ${state.activeBag === bag.id ? 'active' : ''}" data-bag="${escapeHtml(bag.id)}" type="button"><span class="bag-symbol">${bag.symbol}</span><span class="bag-name" ${!readMode && bag.id !== 'all' && bag.id !== 'unassigned' ? `contenteditable="plaintext-only" data-edit-bag="${escapeHtml(bag.id)}" aria-label="Rename bag" title="Click to rename"` : ''}>${escapeHtml(bag.name)}</span><span class="bag-count">${bag.count}</span></button>${!readMode && state.bags.some((item) => item.id === bag.id) ? `<button class="delete-bag" data-delete-bag="${escapeHtml(bag.id)}" title="Delete ${escapeHtml(bag.name)}" aria-label="Delete ${escapeHtml(bag.name)}">×</button>` : ''}</div>`).join('');
+    els.bagList.innerHTML = navItems.map((bag) => `<div class="bag-row ${bag.id === SPARES_FILTER_ID ? 'spare-filter-row' : ''}"><button class="bag-item ${state.activeBag === bag.id ? 'active' : ''}" data-bag="${escapeHtml(bag.id)}" type="button"><span class="bag-symbol">${bag.symbol}</span><span class="bag-name" ${!readMode && state.bags.some((item) => item.id === bag.id) ? `contenteditable="plaintext-only" data-edit-bag="${escapeHtml(bag.id)}" aria-label="Rename bag" title="Click to rename"` : ''}>${escapeHtml(bag.name)}</span><span class="bag-count">${bag.count}</span></button>${!readMode && state.bags.some((item) => item.id === bag.id) ? `<button class="delete-bag" data-delete-bag="${escapeHtml(bag.id)}" title="Delete ${escapeHtml(bag.name)}" aria-label="Delete ${escapeHtml(bag.name)}">×</button>` : ''}</div>`).join('');
     const options = [`<option value="">Move to…</option>`, `<option value="__create_bag__">Create a new bag…</option>`, `<option value="__unassigned__">Unsorted</option>`, ...state.bags.map((bag) => `<option value="${escapeHtml(bag.id)}">${escapeHtml(bag.name)}</option>`)].join('');
     els.assignBag.innerHTML = options;
     const search = els.filter.value.trim().toLocaleLowerCase('en');
-    const colorOptions = renderFinderColors();
-    const dimensionLimits = BrickPartFinder.dimensionLimits(state.inventory);
+    const colorOptions = renderFinderColors(visibleInventory);
+    const dimensionLimits = BrickPartFinder.dimensionLimits(visibleInventory);
     finderDimensions.forEach((dimension) => {
       dimension.max = dimensionLimits[dimension.key];
       syncFinderDimension(dimension);
@@ -429,13 +448,15 @@
     });
     const query = finderQuery();
     const finderActive = isFinderActive(query);
-    const finderMatches = new Map(BrickPartFinder.findMatches(state.inventory, query, colorOptions).map((match) => [match.item, match]));
+    const finderMatches = new Map(BrickPartFinder.findMatches(visibleInventory, query, colorOptions).map((match) => [match.item, match]));
     els.clearFinder.hidden = !finderActive;
     els.finderPreview.hidden = false;
     if (!finderActive) els.finderColorSection.hidden = true;
     renderFinderPreview(query, colorOptions);
-    const inActiveBag = (item) => state.activeBag === 'all' || (state.activeBag === 'unassigned' ? !item.bagId : item.bagId === state.activeBag);
-    const bagItems = state.inventory.filter(inActiveBag);
+    const inActiveBag = (item) => state.activeBag === SPARES_FILTER_ID
+      ? item.isSpare === true
+      : state.activeBag === 'all' || (state.activeBag === 'unassigned' ? !item.bagId : item.bagId === state.activeBag);
+    const bagItems = visibleInventory.filter(inActiveBag);
     const facetHtml = (type) => {
       const facetItems = bagItems.filter((item) => {
         const text = `${partIdentifiers(item).join(' ')} ${item.name} ${item.color}`.toLocaleLowerCase('en');
@@ -566,7 +587,7 @@
     }
     els.facetPanel.hidden = facetGroups.every(([, group]) => group.hidden);
     els.clearFacets.hidden = !Object.values(selectedFacets).some((values) => values.size);
-    els.selectionHint.hidden = state.inventory.length === 0;
+    els.selectionHint.hidden = visibleInventory.length === 0;
     els.facetsContent.hidden = facetsCollapsed;
     els.facetToggle.textContent = facetsCollapsed ? 'Expand +' : 'Collapse −';
     els.facetToggle.setAttribute('aria-expanded', String(!facetsCollapsed));
@@ -635,7 +656,7 @@
     els.sortDirection.setAttribute('aria-label', `Reverse sort order (currently ${ascending ? 'ascending' : 'descending'})`);
     const total = totalQuantity(items);
     els.partsCount.textContent = `${total} part${total === 1 ? '' : 's'}`;
-    els.grid.innerHTML = items.map((item) => {
+    const renderCard = (item) => {
       if (readMode) return renderReadingCard(item, finderMatches.get(item));
       const imageCandidates = partImageCandidates(item);
       const image = imageCandidates[0] || '';
@@ -645,8 +666,9 @@
         <div class="part-image">${image ? `<img src="${escapeHtml(image)}" ${imageCandidatesAttribute(imageCandidates)} alt="${escapeHtml(item.name)}" loading="lazy"><span class="image-fallback" hidden>▱</span>` : '<span class="image-fallback">▱</span>'}</div>
         <div class="part-details">${isFallbackPartName(item) ? '' : `<p class="part-name">${finderBadge(finderMatches.get(item))}${escapeHtml(item.name)}</p>`}<div class="part-meta"><span class="part-id">${escapeHtml(partIdLabel(item.id))}</span><span class="part-qty">× ${item.quantity}</span></div>${item.color ? `<div class="part-color">${escapeHtml(item.color)}</div>` : ''}${renderPartLinks(item)}</div>
       </article>`;
-    }).join('');
-    const hasInventory = state.inventory.length > 0;
+    };
+    els.grid.innerHTML = items.map(renderCard).join('');
+    const hasInventory = visibleInventory.length > 0;
     els.empty.hidden = hasInventory || els.loading.hidden === false;
     els.grid.hidden = !hasInventory;
     const missing = getMissingParts();
@@ -760,7 +782,7 @@
     els.grid.hidden = true;
     try {
       const inventory = await fetchInventory(setId);
-      state = { setId, setName: '', inventory, bags: [], activeBag: 'unassigned' };
+      state = { setId, setName: '', inventory, bags: [], activeBag: defaultBagForMode() };
       selected.clear(); lastSelectedKey = null; resetFacets(); persist(); render();
       setConnectionHint(`${inventory.length} part entries loaded · select parts to sort them.`);
       toast(`Loaded ${inventory.length} part entries for ${setId}.`);
@@ -811,19 +833,24 @@
     if (!bag || !confirm(`Delete “${bag.name}”? Its parts will return to “Unsorted”.`)) return;
     state.inventory.forEach((item) => { if (item.bagId === id) item.bagId = ''; });
     state.bags = state.bags.filter((item) => item.id !== id);
-    if (state.activeBag === id) state.activeBag = 'all';
+    if (state.activeBag === id) state.activeBag = defaultBagForMode();
     resetFacets(); selected.clear(); lastSelectedKey = null;
     persist(); render();
   }
   function exportMarkdown() {
-    if (!state.setId && !state.inventory.length) { toast('Nothing to export.'); return; }
-    const markdown = BrickMarkdownTransfer.serialize(state);
+    const inventory = state.inventory.filter((item) => item.isSpare !== true);
+    if (!inventory.length) {
+      toast(state.inventory.length ? 'There are no regular parts to export.' : 'Nothing to export.');
+      return;
+    }
+    const markdown = BrickMarkdownTransfer.serialize({ ...state, inventory });
     const blob = new Blob([markdown], { type: 'text/markdown;charset=utf-8' });
     const link = Object.assign(document.createElement('a'), { href: URL.createObjectURL(blob), download: `${(state.setId || 'lego').replace(/[^\w.-]/g, '_')}.md` });
     link.click(); URL.revokeObjectURL(link.href); toast('Markdown exported.');
   }
   function importMarkdown(content) {
     state = BrickMarkdownTransfer.deserialize(content);
+    state.activeBag = defaultBagForMode();
     selected.clear(); lastSelectedKey = null; resetFacets(); els.setNumber.value = state.setId; persist(); render();
     setConnectionHint(`${state.inventory.length} part entries imported from Markdown.`);
   }
@@ -867,13 +894,17 @@
   }
   function qrUrlPrefix() { return `${qrUrlBase()}#qr=`; }
   async function printInventory() {
-    if (!state.inventory.length) { toast('Load or import a set before printing.'); return; }
+    const inventory = state.inventory.filter((item) => item.isSpare !== true);
+    if (!inventory.length) {
+      toast(state.inventory.length ? 'There are no regular parts to print.' : 'Load or import a set before printing.');
+      return;
+    }
     els.printButton.disabled = true;
     try {
       const printState = {
         ...state,
         bags: state.bags.map((bag) => ({ ...bag })),
-        inventory: state.inventory.map((item) => ({ ...item })),
+        inventory: inventory.map((item) => ({ ...item })),
       };
       const transfer = await BrickQRTransfer.encode(printState);
       const wholeQrPrefix = qrUrlPrefix();
@@ -1105,7 +1136,7 @@
     if (els.qrDialog.open) els.qrDialog.close();
     if (completedBagStorageKey) localStorage.removeItem(completedBagStorageKey);
     state = imported;
-    state.activeBag = 'unassigned';
+    state.activeBag = defaultBagForMode();
     selected.clear(); lastSelectedKey = null; resetFacets();
     els.setNumber.value = state.setId;
     persist(); render();
@@ -1272,6 +1303,7 @@
   els.addBag.addEventListener('click', addBag);
   els.modeToggle.addEventListener('change', () => {
     mode = mode === 'read' ? 'edit' : 'read';
+    state.activeBag = defaultBagForMode();
     selected.clear();
     lastSelectedKey = null;
     render();
@@ -1394,13 +1426,13 @@
   els.grid.addEventListener('dragend', (event) => event.target.closest('.part-card')?.classList.remove('dragging'));
   els.bagList.addEventListener('dragover', (event) => {
     const target = event.target.closest('[data-bag]');
-    if (!target || target.dataset.bag === 'all') return;
+    if (!target || target.dataset.bag === 'all' || target.dataset.bag === SPARES_FILTER_ID) return;
     event.preventDefault(); event.dataTransfer.dropEffect = 'move'; target.classList.add('drag-over');
   });
   els.bagList.addEventListener('dragleave', (event) => event.target.closest('[data-bag]')?.classList.remove('drag-over'));
   els.bagList.addEventListener('drop', (event) => {
     const target = event.target.closest('[data-bag]');
-    if (!target || target.dataset.bag === 'all') return;
+    if (!target || target.dataset.bag === 'all' || target.dataset.bag === SPARES_FILTER_ID) return;
     event.preventDefault(); target.classList.remove('drag-over');
     let keys;
     try { keys = JSON.parse(event.dataTransfer.getData('text/plain')); } catch { keys = []; }

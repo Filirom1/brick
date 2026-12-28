@@ -239,6 +239,20 @@ test('one QR per bag reassembles the complete inventory and bag list', async () 
   }
 });
 
+test('QR exports omit spares from whole-set and bag transfers', async () => {
+  const spare = { ...state.inventory[0], id: '9999999', quantity: 4, isSpare: true, bagId: 'bag-a' };
+  const source = { ...state, inventory: [...state.inventory, spare] };
+  const transferData = await transfer.encode(source);
+  const decoded = await transfer.decode(transferData.text);
+  assert.equal(decoded.inventory.length, state.inventory.length);
+  assert.equal(decoded.inventory.some((item) => item.id === spare.id), false);
+  const spareOnly = await transfer.decode((await transfer.encode({ ...source, inventory: [spare] })).text);
+  assert.equal(spareOnly.inventory.length, 0);
+
+  const bagTransfer = await transfer.encodeBagTransfers(source);
+  assert.equal(bagTransfer.parts.reduce((sum, part) => sum + part.entryCount, 0), state.inventory.length);
+});
+
 test('all ID and entry encodings preserve bag assignments, colors, and quantities', () => {
   for (const idEncoding of ['delta', 'prefix', 'elias-fano']) {
     for (const entryEncoding of ['varint', 'bitpack']) {

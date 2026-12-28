@@ -328,16 +328,18 @@
   }
   async function encodeBagTransfers(state) {
     if (!Array.isArray(state.inventory) || !Array.isArray(state.bags)) fail('The inventory cannot be split into bag QR codes.');
+    const inventory = state.inventory.filter((item) => item.isSpare !== true);
+    if (!inventory.length) fail('There are no regular parts to include in bag QR codes.');
     const assigned = new Set(state.bags.map((bag) => bag.id));
     const groups = [];
-    const unsorted = state.inventory.filter((item) => !item.bagId);
+    const unsorted = inventory.filter((item) => !item.bagId);
     if (unsorted.length) groups.push({ bag: null, items: unsorted });
     for (const bag of state.bags) {
-      const items = state.inventory.filter((item) => item.bagId === bag.id);
+      const items = inventory.filter((item) => item.bagId === bag.id);
       groups.push({ bag, items });
     }
     if (!groups.length) fail('There are no bags or unsorted parts to include in bag QR codes.');
-    if (state.inventory.some((item) => item.bagId && !assigned.has(item.bagId))) fail('A part is assigned to a bag that no longer exists.');
+    if (inventory.some((item) => item.bagId && !assigned.has(item.bagId))) fail('A part is assigned to a bag that no longer exists.');
     const encoded = [];
     for (const group of groups) {
       const transfer = await encode({
@@ -425,14 +427,15 @@
   }
   function serialize(state, idEncoding = 'delta', entryEncoding = 'varint') {
     if (!Array.isArray(state.inventory)) fail('The inventory cannot be included in the QR code.');
-    if (state.inventory.length > MAX_ITEMS) fail('The QR transfer supports up to 100,000 part entries.');
+    const inventory = state.inventory.filter((item) => item.isSpare !== true);
+    if (inventory.length > MAX_ITEMS) fail('The QR transfer supports up to 100,000 part entries.');
     if (!Array.isArray(state.bags) || state.bags.length > MAX_BAGS) fail('The QR transfer supports up to 255 bags.');
 
     const bagIndex = new Map(state.bags.map((bag, index) => [bag.id, index + 1]));
     const colorInfo = new Map();
     const itemGroups = new Map();
     const partMetadata = new Map();
-    for (const item of state.inventory) {
+    for (const item of inventory) {
       const id = String(item.id ?? '').trim();
       const colorId = String(item.colorId ?? '');
       const quantity = Number(item.quantity);
@@ -529,7 +532,7 @@
       writeString(output, color.name, 1024);
       writeString(output, color.rgb, 16);
     }
-    writeVarint(output, state.inventory.length);
+    writeVarint(output, inventory.length);
     const rowsByPart = partIds.map((id) => itemGroups.get(id).sort((a, b) => colorIndex.get(a.colorId) - colorIndex.get(b.colorId) || a.bagIndex - b.bagIndex || a.quantity - b.quantity));
     if (entryMode === 0) {
       const bagStride = state.bags.length + 1;
@@ -543,7 +546,7 @@
     } else {
       const rowBitWidth = bitsForCount(colors.length) + bitsForCount(state.bags.length + 1);
       for (const rows of rowsByPart) writeVarint(output, rows.length);
-      const packedBytes = new Uint8Array(Math.ceil(state.inventory.length * rowBitWidth / 8));
+      const packedBytes = new Uint8Array(Math.ceil(inventory.length * rowBitWidth / 8));
       let bitOffset = 0;
       for (const rows of rowsByPart) {
         for (const row of rows) {

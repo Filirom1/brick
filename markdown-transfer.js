@@ -55,11 +55,13 @@
   }
 
   function serialize(state) {
-    if (!Array.isArray(state.inventory) || !state.inventory.length) fail('There are no parts to export.');
+    if (!Array.isArray(state.inventory)) fail('There are no parts to export.');
+    const inventory = state.inventory.filter((item) => item.isSpare !== true);
+    if (!inventory.length) fail('There are no regular parts to export.');
     const lines = [`# ${escapeMarkdown(state.setId || 'Unnumbered set')}`, ''];
     const groups = [{ id: '', name: 'Unsorted' }, ...state.bags];
     for (const bag of groups) {
-      const items = state.inventory.filter((item) => (item.bagId || '') === bag.id);
+      const items = inventory.filter((item) => (item.bagId || '') === bag.id);
       if (!items.length) continue;
       lines.push(`## ${escapeMarkdown(bag.name)}`);
       for (const item of items) {

@@ -22,6 +22,21 @@ test('Rebrickable inventory rows use top-level element_id instead of nested part
   assert.equal(item.image, 'https://cdn.rebrickable.com/media/parts/elements/6371584.jpg');
 });
 
+test('spare parts are marked and kept separate from regular inventory rows', () => {
+  const row = {
+    element_id: '3001001',
+    part: { part_num: '3001', name: 'Brick 2 x 4' },
+    color: { id: 1, name: 'White' },
+    quantity: 1,
+  };
+  const regular = normalize(row);
+  const spare = normalize({ ...row, is_spare: true });
+
+  assert.equal(regular.isSpare, false);
+  assert.equal(spare.isSpare, true);
+  assert.notEqual(regular.key, spare.key);
+});
+
 test('part numbers without an element_id use a P prefix instead of the inventory row id', () => {
   const item = normalize({
     id: 23634569,
