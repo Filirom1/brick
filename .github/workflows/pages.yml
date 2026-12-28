@@ -20,6 +20,58 @@ jobs:
         uses: actions/checkout@v4
       - name: Configure Pages
         uses: actions/configure-pages@v5
+      - name: Version static assets for cache busting
+        env:
+          ASSET_VERSION: ${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import re
+          from pathlib import Path
+
+          version = os.environ["ASSET_VERSION"]
+          assets = [
+              "styles.css",
+              "manifest.webmanifest",
+              "icon.svg",
+              "vendor/qrcode.js",
+              "vendor/jsQR.min.js",
+              "qr-transfer.js",
+              "markdown-transfer.js",
+              "part-normalization.js",
+              "part-finder.js",
+              "reading-progress.js",
+              "app.js",
+          ]
+
+          html = Path("index.html")
+          content = html.read_text()
+          for asset in assets:
+              content = content.replace(f'href="{asset}"', f'href="{asset}?v={version}"')
+              content = content.replace(f'src="{asset}"', f'src="{asset}?v={version}"')
+          html.write_text(content)
+
+          manifest = Path("manifest.webmanifest")
+          content = manifest.read_text().replace('"src": "icon.svg"', f'"src": "icon.svg?v={version}"')
+          manifest.write_text(content)
+
+          worker = Path("sw.js")
+          content = worker.read_text()
+          content = re.sub(
+              r"const CACHE = '[^']+';",
+              f"const CACHE = 'brick-shell-{version}';",
+              content,
+              count=1,
+          )
+          shell = re.search(r"const SHELL = \[(.*?)\];", content)
+          if not shell:
+              raise RuntimeError("Could not find the service-worker shell asset list.")
+          paths = re.findall(r"'([^']+)'", shell.group(1))
+          versioned_paths = [f"{path}?v={version}" for path in paths]
+          content = content[:shell.start()] + "const SHELL = " + json.dumps(versioned_paths) + ";" + content[shell.end():]
+          worker.write_text(content)
+          PY
       - name: Upload site artifact
         uses: actions/upload-pages-artifact@v3
         with:

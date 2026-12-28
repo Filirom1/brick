@@ -1,36 +1,61 @@
 # Brick
 
-An English-language PWA for sorting LEGO set inventories into bags, printing bag lists, and exchanging compact Markdown files.
+Brick is an installable, browser-based app for sorting LEGO set inventories into bags, checking piece counts, and printing or sharing inventory lists.
 
-## Use
+**Try it:** [filirom1.github.io/brick](https://filirom1.github.io/brick/)
 
-Serve this directory over HTTPS (or `localhost`) and open `index.html`. The app shell works offline after installation; inventory data stays in the browser.
+## Get started
 
-1. Open **Settings** and configure Rebrickable (API key) or a custom API.
-2. Enter a set number, such as `10297-1`, and load its inventory.
-3. Create bags. The bag list sticks while scrolling. Drag parts onto a bag, or select cards (Shift-click selects a range). Press Ctrl+A/Cmd+A or use **Select all**/**Select none** for the visible results, then assign them.
-4. Use the **Color**, **Estimated size**, **Piece count**, or **Design ID** facets to filter. Values with 10 or fewer pieces are hidden; design facets group colors and show a representative image.
-5. In reading mode, counts start at the expected quantity. Tap ✓ to confirm or adjust the count; changes are saved immediately.
-6. Print the inventory, or use **Export**/**Import** for Markdown. Import, export, QR, print, and Settings remain available in reading mode.
+Brick is a static site; there is no build step or dependency installation.
 
-The **Part finder** starts collapsed and filters live by width/length in studs, height in plates, colors available in the set, and name-derived top surface, shape, orientation, connection, and mold details. Its logarithmic sliders adapt their maximum to the largest parsed dimensions in the loaded inventory while giving smaller dimensions more adjustment precision; +/- steppers and editable values allow exact increments. The height control also shows the Rebrickable brick-height equivalent (3 plates per brick), and parsing converts named brick heights and fractions into plates for matching. Width and length are matched regardless of orientation. The controls update a perspective 3D bounding-volume preview (smooth and partial top surfaces adjust its studs); clicking the piece opens the named color list for the set. Exact matches appear before close matches (within one unit per entered dimension and a small RGB color distance). Dimensions and feature facets are estimated from part names, not measured API data; unusual shapes still use their bounding dimensions. Facet bars show total pieces in each value group. Color swatches use the API RGB value when supplied. Part cards have a collapsed **Where to buy** section with LEGO, Brickset, BrickOwl, and BrickLink searches for each available Design and Element ID.
+1. Open the live site, or serve this directory locally:
 
-## API
+   ```sh
+   python3 -m http.server 8000
+   ```
 
-The Rebrickable API v3 documentation exposes a catalog `name` field but documents no language/locale parameter, so the app uses the catalog's default part names (normally English). Custom APIs can return localized names if desired.
+   Then visit [localhost:8000](http://localhost:8000). Camera scanning requires HTTPS or localhost.
+2. Open **Settings** and optionally add a Rebrickable API key.
+3. Enter a set number and load its inventory. Create bags, then drag parts or select multiple parts to assign them.
+4. Use search, sorting, facets, and **Part finder** to narrow the inventory.
+5. Switch to **Read** mode to check counts. Counts start at the expected quantity; use +/− when pieces are missing or extra, then tap ✓ to confirm the count.
+6. Use **Export** for a Markdown backup, **QR** to restore a transfer, or **Print** for paper lists. These tools are available in either mode.
 
-API requests run in the browser, so the remote server must allow CORS. A Rebrickable key is optional for Markdown and QR imports; with a key, imports and QR links automatically load catalog names, photos, and additional identifiers. Use the phone's camera or a QR app to open a printed QR link; Brick imports the transfer when the site opens. An API accepts a URL containing `{set}` and a JSON array or an object with `results`, `parts`, or `items`. Rows use `element_id` (at the row or nested `part` level) when available. If absent, `part_num` is stored as a `P`-prefixed Part ID, never as an Element ID; rows with neither identifier are rejected. Other recognized fields include `name`, `quantity`, and `color` (`id`, `name`, optionally `rgb`). The official Element ID remains primary; IDs parsed from the photo URL are kept as alternatives.
+## Inventory sources
 
-## Markdown format
+Rebrickable provides set inventories, part names, photos, and additional identifiers. A key is required to load Rebrickable set data and enables automatic enrichment of Markdown and QR imports. Set it in **Settings**; Brick stores settings in this browser and sends API requests directly to the selected provider.
 
-Exports contain the set, bag headings, part names, colors, quantities, and available alternate identifiers. Each entry is a human-readable checklist line; `#` marks an Element ID and `P` marks a Part ID. Alternate Element IDs follow the primary identifier:
+Alternatively, configure a custom inventory endpoint. Its URL may contain `{set}` for the set number. Return a JSON array, or an object containing `results`, `parts`, or `items`. Rows can use `element_id` or `part_num` (also supported inside `part`), along with `name`, `quantity`, and color details. `element_id` is the primary identifier; an Element ID found in the photo URL is retained as an alternative. If there is no Element ID, Brick stores the part number with a `P` prefix. The endpoint must allow browser CORS requests.
+
+## Organize and identify parts
+
+- **Facets** filter by color, Design ID, and estimated part attributes. Design ID groups the same shape across colors and shows a representative image.
+- **Part finder** searches approximate dimensions and color, and can narrow results by name-derived shape and other features. Dimensions and feature labels are estimates parsed from part names.
+- Part cards include shopping searches for available IDs on LEGO, Brickset, BrickOwl, and BrickLink.
+- Inventory and settings are saved in this browser. Export Markdown regularly if you need a portable backup.
+
+## Markdown and QR transfers
+
+Markdown exports preserve set and bag names, part names, colors, quantities, and typed identifiers. `#` marks an Element ID; `P` marks a part number. Additional Element IDs follow the primary ID:
 
 ```markdown
 # 72051-1
 
 ## My first bag
-- [ ] Plate 1 x 2 with 1 Stud | Bright Red | #1234567 #7654321 | × 12
+- [ ] Plate 1 x 2 | Bright Red | #1234567 #7654321 | × 12
 - [ ] Helmet Orc | Pearl Titanium | P5483a | × 1
 ```
 
-Unsorted entries are placed under `## Unsorted`. Import restores the name, color, quantity, identifiers, and bag assignment. Earlier exports using the explicit `element_id:` format remain importable; untyped ID lines are rejected. Markdown does not include photos or color codes. QR transfers preserve available Rebrickable photo URLs for parts without Element IDs, along with every bag, typed part identifier, quantity, color, and bag assignment. To reduce QR size, the encoder compares delta, shared-prefix, and Elias–Fano Element ID encodings alongside varint and bit-packed inventory metadata, then selects the smallest Deflate-compressed result. If the complete inventory exceeds one QR code's capacity, printing creates one QR per bag (plus Unsorted when needed), placed after that bag's printed list. Open every bag QR link with the phone's camera or QR app on the device that will import the inventory. If any per-bag transfer still exceeds QR capacity, the app falls back to numbered QR fragments; open every fragment link to reassemble the transfer. Printed lists use a compact table with the quantity in a right-aligned final column, prefixed with `×`. Each table repeats the set ID and bag name in its footer on every page it spans; each QR uses modules at least 0.8 mm wide and is at least 40 mm across to improve print reliability.
+Unassigned parts are exported under `## Unsorted`. Import restores the listed details and bag assignments. Markdown does not include photos or color codes; imports can be enriched automatically when an API key is configured.
+
+QR transfers preserve the inventory and bag assignments, plus available Rebrickable photo URLs. If a transfer does not fit in one code, Brick prints one QR per bag; if needed, it splits a bag into numbered QR parts. Scan every code on the device that will import the inventory, or choose an image of a code. Camera scanning is processed in the browser.
+
+## Development
+
+Run the test suite with Node.js:
+
+```sh
+node --test tests/*.test.js
+```
+
+Pushing to `main` deploys the static site to GitHub Pages through the workflow in `.github/workflows/pages.yml`.
