@@ -136,6 +136,7 @@ body.print-preview .print-no-image{display:inline-grid;place-items:center;backgr
 .welcome-row .set-search{width:min(400px,100%)}
 @media(max-width:780px){.app-shell{padding-top:20px}.welcome-row{align-items:flex-start;gap:10px;margin-bottom:14px}}
 @media(max-width:540px){.app-shell{padding-top:16px}.welcome-row{margin-bottom:12px}.welcome-row h1{font-size:24px;letter-spacing:-.7px}}
+.app-shell{width:100%;max-width:none}
 .brand-lockup{display:grid;gap:1px;align-content:center}
 .brand-name{font:700 24px 'Space Grotesk',sans-serif;line-height:1;letter-spacing:-1.3px}
 .brand-tagline{color:#85837d;font:700 7px 'DM Sans',sans-serif;line-height:1;letter-spacing:1.15px;text-transform:uppercase}

@@ -202,6 +202,12 @@
     return value.startsWith('P') ? value : `#${value}`;
   }
   function totalQuantity(items) { return items.reduce((sum, item) => sum + (Number(item.quantity) || 0), 0); }
+  function isWhiteColor(item) {
+    const name = String(item.color || '').trim().toLocaleLowerCase('en');
+    if (name) return /\b(?:white|blanc)\b/.test(name);
+    return String(item.colorRgb || '').replace(/^#/, '').toLocaleLowerCase('en') === 'ffffff'
+      || String(item.colorId || '') === '1';
+  }
   function estimatePartSize(name) {
     const dimensions = BrickPartFinder.parseDimensions(name);
     if (!dimensions) return null;
@@ -588,6 +594,7 @@
     for (const option of els.sortSecondary.options) option.disabled = Boolean(option.value && option.value === els.sort.value);
     if (els.sortSecondary.value === els.sort.value) els.sortSecondary.value = '';
     const criteria = [els.sort.value, els.sortSecondary.value].filter(Boolean);
+    const colorThenQuantity = criteria[0] === 'color' && criteria[1] === 'quantity';
     items.sort((a, b) => {
       if (finderActive) {
         const matchA = finderMatches.get(a), matchB = finderMatches.get(b);
@@ -595,7 +602,7 @@
         if (matchOrder) return matchOrder;
         if (matchA.score !== matchB.score) return matchA.score - matchB.score;
       }
-      for (const criterion of criteria) {
+      for (const [index, criterion] of criteria.entries()) {
         let comparison = 0;
         if (criterion === 'size') {
           const sizeA = estimatePartSize(a.name), sizeB = estimatePartSize(b.name);
@@ -606,9 +613,15 @@
         } else if (criterion === 'quantity') comparison = a.quantity - b.quantity;
         else if (criterion === 'design') comparison = String(a.designId || a.id).localeCompare(String(b.designId || b.id), 'en', { numeric: true });
         else if (criterion === 'id') comparison = a.id.localeCompare(b.id, 'en', { numeric: true });
-        else if (criterion === 'color') comparison = a.color.localeCompare(b.color, 'en');
-        else comparison = a.name.localeCompare(b.name, 'en');
-        if (comparison) return comparison * direction;
+        else if (criterion === 'color') {
+          const whiteA = isWhiteColor(a), whiteB = isWhiteColor(b);
+          if (whiteA !== whiteB) return whiteA ? -1 : 1;
+          comparison = a.color.localeCompare(b.color, 'en');
+        } else comparison = a.name.localeCompare(b.name, 'en');
+        if (comparison) {
+          const criterionDirection = colorThenQuantity && index === 1 ? -direction : direction;
+          return comparison * criterionDirection;
+        }
       }
       return a.name.localeCompare(b.name, 'en');
     });
@@ -1459,7 +1472,9 @@
     event.preventDefault();
     togglePartSelection(key, event.shiftKey);
   });
-  els.filter.addEventListener('input', render); els.sort.addEventListener('change', render);
+  els.filter.addEventListener('input', render);
+  els.sort.addEventListener('change', render);
+  els.sortSecondary.addEventListener('change', render);
   const finderDimensions = [
     { key: 'width', input: els.finderWidth, slider: els.finderWidthSlider, units: 'studs', max: 99 },
     { key: 'length', input: els.finderLength, slider: els.finderLengthSlider, units: 'studs', max: 99 },
