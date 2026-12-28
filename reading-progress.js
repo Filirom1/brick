@@ -4,7 +4,7 @@
   else root.BrickReading = api;
 })(globalThis, () => {
   function getCountedQuantity(item) {
-    if (item.countedQuantity == null) return 0;
+    if (item.countedQuantity == null) return item.quantity;
     return Number.isInteger(item.countedQuantity) && item.countedQuantity >= 0
       ? Math.min(item.quantity, item.countedQuantity)
       : item.quantity;

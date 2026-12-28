@@ -12,42 +12,46 @@
 </head>
 <body>
   <header class="topbar">
-    <a class="brand" href="#" aria-label="Brick home"><span class="brand-mark">B</span><span>brick<span class="brand-dot">.</span></span></a>
+    <a class="brand" href="#" aria-label="Brick home"><span class="brand-mark" aria-hidden="true">B</span><span class="brand-lockup"><span class="brand-name">brick<span class="brand-dot">.</span></span><small class="brand-tagline">Sort · Count · Store</small></span></a>
     <div class="topbar-actions">
-      <button class="button button-quiet editor-only" id="import-button" type="button" title="Import a Markdown file">↥ <span>Import</span></button>
-      <button class="button button-quiet editor-only" id="import-qr-button" type="button" title="Import from a QR code">▦ <span>QR</span></button>
-      <button class="button button-quiet editor-only" id="export-button" type="button" title="Export as Markdown">↧ <span>Export</span></button>
-      <button class="button button-quiet editor-only" id="print-button" type="button" title="Print bag lists">⎙ <span>Print</span></button>
-      <button class="icon-button editor-only" id="settings-button" type="button" aria-label="Settings" title="Settings">⚙</button>
-      <button id="mode-toggle" class="button button-primary mode-button" type="button" aria-pressed="false">Edit inventory</button>
+      <button class="button button-quiet" id="import-button" type="button" title="Import a Markdown file">↥ <span>Import</span></button>
+      <button class="button button-quiet" id="import-qr-button" type="button" title="Import from a QR code">▦ <span>QR</span></button>
+      <button class="button button-quiet" id="export-button" type="button" title="Export as Markdown">↧ <span>Export</span></button>
+      <button class="button button-quiet" id="print-button" type="button" title="Print bag lists">⎙ <span>Print</span></button>
+      <button class="icon-button" id="settings-button" type="button" aria-label="Settings" title="Settings">⚙</button>
+      <label id="mode-switch" class="mode-switch" title="Toggle inventory editing">
+        <span class="mode-switch-label mode-switch-read">Read</span>
+        <input id="mode-toggle" type="checkbox" role="switch" aria-label="Edit inventory mode">
+        <span class="mode-switch-track" aria-hidden="true"><span></span></span>
+        <span class="mode-switch-label mode-switch-edit">Edit</span>
+      </label>
       <input id="import-file" type="file" accept=".md,.markdown,text/markdown,text/plain" hidden>
     </div>
   </header>
 
   <main class="app-shell">
     <section class="welcome-row">
-      <div>
-        <p class="eyebrow">YOUR LEGO SORTING DESK</p>
-        <h1>One set at a time<span class="accent">.</span></h1>
-        <p class="intro">Find every part, build your bags, and keep track of your sorting.</p>
-      </div>
-      <div class="set-search editor-only">
+      <div class="set-search">
         <label for="set-number">Set number</label>
         <div class="set-search-control">
           <div class="search-control">
-            <input id="set-number" type="text" placeholder="e.g. 10297-1" autocomplete="off" spellcheck="false" role="combobox" aria-autocomplete="list" aria-controls="set-suggestions" aria-expanded="false">
-            <button id="load-set" class="button button-primary" type="button">Load <span aria-hidden="true">→</span></button>
+            <input id="set-number" type="text" placeholder="e.g. 10297-1" autocomplete="off" spellcheck="false" role="combobox" aria-autocomplete="list" aria-controls="set-suggestions" aria-expanded="false" readonly>
+            <button id="load-set" class="button button-primary editor-only" type="button"><span id="load-set-label">Load</span><span class="load-spinner" aria-hidden="true"></span><span data-load-arrow aria-hidden="true">→</span></button>
           </div>
           <div id="set-suggestions" class="set-suggestions" role="listbox" aria-label="Set suggestions" hidden></div>
         </div>
-        <p class="helper" id="connection-hint">Configure an API in Settings to get started.</p>
         <p class="helper" id="set-suggestion-hint" hidden></p>
       </div>
     </section>
+    <p class="helper api-connection-hint" id="connection-hint">Optional: add a Rebrickable API key in Settings for part photos, names, and richer inventory details.</p>
+    <div id="api-key-banner" class="api-key-banner" role="status" hidden>
+      <span>Part names and details look better with a Rebrickable API key.</span>
+      <button id="configure-api-key" class="button button-primary" type="button">Set API key</button>
+    </div>
 
     <section class="workspace" aria-live="polite">
       <aside class="sidebar">
-        <div class="sidebar-heading"><h2>Bags</h2><button id="add-bag" class="icon-button add-button editor-only" type="button" aria-label="Create a bag" title="Create a bag">+</button></div>
+        <div class="sidebar-heading"><h2>Bags</h2><button id="add-bag" class="icon-button add-button" type="button" aria-label="Create a bag" title="Create a bag">+</button></div>
         <p class="sidebar-subtitle" id="bag-set-label">No set loaded</p>
         <nav id="bag-list" class="bag-list" aria-label="Bag list"></nav>
         <div class="sidebar-footer"><span class="status-dot"></span><span id="save-status">Saved on this device</span></div>
@@ -58,10 +62,11 @@
           <div class="parts-title"><div><p class="eyebrow">INVENTORY</p><h2 id="parts-heading">Parts</h2></div><span id="parts-count" class="count-pill">0 parts</span></div>
           <div class="toolbar-controls">
             <label class="search-input"><span aria-hidden="true">⌕</span><input id="filter-input" type="search" placeholder="Search parts…" aria-label="Search parts"></label>
-            <div class="sort-controls editor-only">
+            <div class="sort-controls">
               <select id="sort-select" aria-label="Sort parts">
                 <option value="name">Name</option>
-                <option value="id">Part ID</option>
+                <option value="design">Design ID</option>
+                <option value="id">Element ID</option>
                 <option value="quantity">Piece count</option>
                 <option value="color">Color</option>
                 <option value="size" title="Estimated from dimensions in the part name">Estimated size</option>
@@ -69,7 +74,8 @@
               <select id="sort-secondary" aria-label="Secondary sort criterion">
                 <option value="">Then by…</option>
                 <option value="name">Name</option>
-                <option value="id">Part ID</option>
+                <option value="design">Design ID</option>
+                <option value="id">Element ID</option>
                 <option value="quantity">Piece count</option>
                 <option value="color">Color</option>
                 <option value="size">Estimated size</option>
@@ -92,12 +98,90 @@
           <button id="assign-button" class="button button-dark" type="button">Assign</button>
           <button id="clear-selection" class="text-button" type="button">Clear selection</button>
         </div>
-        <section id="facet-panel" class="facet-panel editor-only" aria-label="Filter facets" hidden>
-          <div class="facet-heading"><div><strong>Facets</strong><span>Multi-select within a group · counts = pieces</span></div><button id="toggle-facets" class="text-button" type="button" aria-expanded="true" aria-controls="facets-content">Collapse −</button></div>
+        <section class="part-finder" aria-label="Find parts by dimensions and color">
+          <div class="part-finder-heading">
+            <div><strong>Part finder</strong><span>Dimension limits adapt to the pieces in this set. Use +/− or enter a value; sliders give small sizes more precision. Click the piece for colors.</span></div>
+            <div class="part-finder-actions">
+              <button id="toggle-part-finder" class="text-button" type="button" aria-expanded="false" aria-controls="part-finder-content">Expand +</button>
+              <button id="clear-part-finder" class="text-button" type="button" hidden>Clear</button>
+            </div>
+          </div>
+          <div id="part-finder-content" hidden>
+          <div id="finder-controls" class="part-finder-controls">
+            <div class="finder-dimension-control">
+              <div class="finder-dimension-heading"><div class="finder-dimension-title"><label for="finder-width">Width</label><small>STUDS</small></div><div class="finder-value-stepper"><button type="button" data-finder-step="width" data-step="-1" aria-label="Decrease width">−</button><input id="finder-width" type="number" min="1" max="99" step="1" inputmode="numeric" placeholder="1"><button type="button" data-finder-step="width" data-step="1" aria-label="Increase width">+</button></div></div>
+              <input id="finder-width-slider" class="finder-dimension-slider" type="range" min="0" max="100" value="0" aria-label="Adjust width in studs on a logarithmic scale">
+              <div class="finder-slider-limits"><span>1</span><span data-finder-limit="width">99</span></div>
+            </div>
+            <div class="finder-dimension-control">
+              <div class="finder-dimension-heading"><div class="finder-dimension-title"><label for="finder-length">Length</label><small>STUDS</small></div><div class="finder-value-stepper"><button type="button" data-finder-step="length" data-step="-1" aria-label="Decrease length">−</button><input id="finder-length" type="number" min="1" max="99" step="1" inputmode="numeric" placeholder="1"><button type="button" data-finder-step="length" data-step="1" aria-label="Increase length">+</button></div></div>
+              <input id="finder-length-slider" class="finder-dimension-slider" type="range" min="0" max="100" value="0" aria-label="Adjust length in studs on a logarithmic scale">
+              <div class="finder-slider-limits"><span>1</span><span data-finder-limit="length">99</span></div>
+            </div>
+            <div class="finder-dimension-control">
+              <div class="finder-dimension-heading"><div class="finder-dimension-title"><label for="finder-height">Height</label><small>PLATES · <span id="finder-height-brick-equivalent">1/3 brick</span></small></div><div class="finder-value-stepper"><button type="button" data-finder-step="height" data-step="-1" aria-label="Decrease height">−</button><input id="finder-height" type="number" min="1" max="99" step="1" inputmode="numeric" placeholder="1"><button type="button" data-finder-step="height" data-step="1" aria-label="Increase height">+</button></div></div>
+              <input id="finder-height-slider" class="finder-dimension-slider" type="range" min="0" max="100" value="0" aria-label="Adjust height in plates on a logarithmic scale">
+              <div class="finder-slider-limits"><span>1 plate</span><span data-finder-limit="height">99 plates</span></div>
+            </div>
+          </div>
+          <div id="finder-filter-controls" class="finder-filter-controls">
+            <section class="finder-facet-section">
+              <span class="finder-facet-label">Top surface</span>
+              <div class="finder-facet-options" role="group" aria-label="Filter by top surface">
+                <button type="button" data-finder-surface="" aria-pressed="true">All</button>
+                <button type="button" data-finder-surface="studs" aria-pressed="false">Studs</button>
+                <button type="button" data-finder-surface="smooth" aria-pressed="false">Smooth</button>
+                <button type="button" data-finder-surface="partial" aria-pressed="false">Partial / jumper</button>
+                <button type="button" data-finder-surface="other" aria-pressed="false">Other</button>
+              </div>
+            </section>
+            <section class="finder-facet-section">
+              <span class="finder-facet-label">Shape</span>
+              <div class="finder-facet-options" role="group" aria-label="Filter by shape">
+                <button type="button" data-finder-geometry="" aria-pressed="true">All</button>
+                <button type="button" data-finder-geometry="block" aria-pressed="false">Block</button>
+                <button type="button" data-finder-geometry="slope" aria-pressed="false">Slope / wedge</button>
+                <button type="button" data-finder-geometry="panel" aria-pressed="false">Panel / wall</button>
+                <button type="button" data-finder-geometry="bracket" aria-pressed="false">Bracket</button>
+                <button type="button" data-finder-geometry="round" aria-pressed="false">Round</button>
+                <button type="button" data-finder-geometry="arch" aria-pressed="false">Arch / bridge</button>
+                <button type="button" data-finder-geometry="other" aria-pressed="false">Other</button>
+              </div>
+            </section>
+            <details class="finder-detail-drawer">
+              <summary>Connections &amp; details</summary>
+              <div class="finder-detail-grid">
+                <fieldset><legend>Orientation</legend>
+                  <label><input type="checkbox" data-finder-feature="snot"> Side studs (SNOT)</label>
+                  <label><input type="checkbox" data-finder-feature="inverted"> Inverted</label>
+                </fieldset>
+                <fieldset><legend>Connections</legend>
+                  <label><input type="checkbox" data-finder-feature="technic"> Technic / pin / axle / hole</label>
+                  <label><input type="checkbox" data-finder-feature="articulated"> Clip / bar / hinge / joint</label>
+                </fieldset>
+                <fieldset><legend>Mold details</legend>
+                  <label><input type="checkbox" data-finder-feature="hollow-stud"> Hollow / open stud</label>
+                  <label><input type="checkbox" data-finder-feature="solid-stud"> Solid stud</label>
+                  <label><input type="checkbox" data-finder-feature="groove"> Groove</label>
+                </fieldset>
+              </div>
+            </details>
+          </div>
+          <div id="part-finder-preview" class="part-finder-preview"></div>
+          <div id="finder-color-section" class="part-finder-color" hidden>
+            <div class="finder-color-heading"><div><strong>Choose a color</strong><span>Colors available in this set</span></div><button id="close-finder-colors" class="text-button" type="button">Close</button></div>
+            <div id="finder-color-palette" class="finder-color-palette" role="group" aria-label="Choose a color from this set"></div>
+          </div>
+          <p id="part-finder-summary" class="part-finder-summary" role="status" aria-live="polite" hidden></p>
+          </div>
+        </section>
+        <section id="facet-panel" class="facet-panel" aria-label="Filter facets" hidden>
+          <div class="facet-heading"><div><strong>Facets</strong><span>Multi-select within a group · counts = pieces</span></div><div class="facet-heading-actions"><button id="clear-facets" class="text-button" type="button" hidden>Clear facets</button><button id="toggle-facets" class="text-button" type="button" aria-expanded="false" aria-controls="facets-content">Expand +</button></div></div>
           <div id="facets-content" class="facets-grid">
-            <section class="facet-group"><h3>Color</h3><div id="color-facets" class="facet-options"></div></section>
-            <section class="facet-group"><h3>Estimated size</h3><div id="size-facets" class="facet-options"></div></section>
-            <section class="facet-group"><h3>Piece count</h3><div id="quantity-facets" class="facet-options"></div></section>
+            <section class="facet-group" id="color-facet-group"><h3>Color</h3><div id="color-facets" class="facet-options"></div></section>
+            <section class="facet-group" id="size-facet-group"><h3>Size</h3><div id="size-facets" class="facet-options"></div></section>
+            <section class="facet-group" id="quantity-facet-group"><h3>Piece count</h3><div id="quantity-facets" class="facet-options"></div></section>
+            <section class="facet-group" id="design-facet-group"><h3>Design ID</h3><div id="design-facets" class="facet-options"></div></section>
           </div>
         </section>
         <div id="parts-grid" class="parts-grid"></div>
@@ -121,12 +205,12 @@
       <div id="rebrickable-fields">
         <label class="field-label" for="api-key">Rebrickable API key</label>
         <input id="api-key" type="password" placeholder="Your API key" autocomplete="off">
-        <p class="field-help">Requests use API v3 and the Authorization header.</p>
+        <p class="field-help">Requests use API v3 and the Authorization header. With a key, imports and QR links automatically load additional part details and images.</p>
       </div>
       <div id="custom-fields" hidden>
         <label class="field-label" for="api-url">Inventory URL</label>
         <input id="api-url" type="url" placeholder="https://example.com/sets/{set}/parts">
-        <p class="field-help">Use <code>{set}</code> for the set number. Expected response: a JSON array or an object like <code>{ results: [...] }</code> with <code>part_num</code>, <code>name</code>, <code>quantity</code>, <code>part_img_url</code>, and <code>color</code> (Rebrickable fields are also supported).</p>
+        <p class="field-help">Use <code>{set}</code> for the set number. Every part must include <code>element_id</code>, plus <code>name</code>, <code>quantity</code>, and <code>color</code> as available. Rows without an Element ID are rejected; image URLs are built from the Element ID without an API lookup.</p>
         <label class="field-label" for="custom-token">Bearer token (optional)</label>
         <input id="custom-token" type="password" placeholder="API token" autocomplete="off">
       </div>
@@ -152,6 +236,9 @@
   <script src="vendor/qrcode.js" defer></script>
   <script src="vendor/jsQR.min.js" defer></script>
   <script src="qr-transfer.js" defer></script>
+  <script src="markdown-transfer.js" defer></script>
+  <script src="part-normalization.js" defer></script>
+  <script src="part-finder.js" defer></script>
   <script src="reading-progress.js" defer></script>
   <script src="app.js" defer></script>
 </body>

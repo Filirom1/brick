@@ -1,31 +1,47 @@
 (() => {
   const STORAGE_KEY = 'brick-organizer-v1';
+  const ID_FORMAT = 'element-id-v1';
+  const QR_FRAGMENT_STORAGE = 'brick-qr-fragment-';
   const defaultSettings = { provider: 'rebrickable', apiKey: '', apiUrl: '', customToken: '' };
   const $ = (id) => document.getElementById(id);
   const els = {
-    setNumber: $('set-number'), loadSet: $('load-set'), setSuggestions: $('set-suggestions'), connectionHint: $('connection-hint'), suggestionHint: $('set-suggestion-hint'), bagSetLabel: $('bag-set-label'), bagList: $('bag-list'),
+    setNumber: $('set-number'), loadSet: $('load-set'), loadSetLabel: $('load-set-label'), setSuggestions: $('set-suggestions'), connectionHint: $('connection-hint'), apiKeyBanner: $('api-key-banner'), configureApiKey: $('configure-api-key'), suggestionHint: $('set-suggestion-hint'), bagSetLabel: $('bag-set-label'), bagList: $('bag-list'),
     addBag: $('add-bag'), partsHeading: $('parts-heading'), partsCount: $('parts-count'), filter: $('filter-input'), sort: $('sort-select'), sortSecondary: $('sort-secondary'), sortDirection: $('sort-direction'),
     grid: $('parts-grid'), empty: $('empty-state'), loading: $('loading-state'), selectionBar: $('selection-bar'), selectionCount: $('selection-count'),
-    modeToggle: $('mode-toggle'), missingSummary: $('missing-summary'), printMissing: $('print-missing-button'), shareMissing: $('share-missing-button'),
-    selectionHint: $('selection-hint'), selectAll: $('select-all'), facetPanel: $('facet-panel'), facetsContent: $('facets-content'), facetToggle: $('toggle-facets'), colorFacets: $('color-facets'), sizeFacets: $('size-facets'), quantityFacets: $('quantity-facets'),
+    modeToggle: $('mode-toggle'), modeSwitch: $('mode-switch'), missingSummary: $('missing-summary'), printMissing: $('print-missing-button'), shareMissing: $('share-missing-button'),
+    selectionHint: $('selection-hint'), selectAll: $('select-all'), facetPanel: $('facet-panel'), facetsContent: $('facets-content'), facetToggle: $('toggle-facets'), clearFacets: $('clear-facets'), colorFacets: $('color-facets'), sizeFacets: $('size-facets'), quantityFacets: $('quantity-facets'), designFacets: $('design-facets'),
+    finderWidth: $('finder-width'), finderLength: $('finder-length'), finderHeight: $('finder-height'),
+    finderWidthSlider: $('finder-width-slider'), finderLengthSlider: $('finder-length-slider'), finderHeightSlider: $('finder-height-slider'),
+    finderHeightBrickEquivalent: $('finder-height-brick-equivalent'),
+    finderControls: $('finder-controls'),
+    finderFilterControls: $('finder-filter-controls'),
+    finderColorSection: $('finder-color-section'), finderColorPalette: $('finder-color-palette'), closeFinderColors: $('close-finder-colors'),
+    finderPreview: $('part-finder-preview'), clearFinder: $('clear-part-finder'), finderSummary: $('part-finder-summary'),
+    toggleFinder: $('toggle-part-finder'), finderContent: $('part-finder-content'),
     assignBag: $('assign-bag'), assign: $('assign-button'), clearSelection: $('clear-selection'), settingsButton: $('settings-button'),
     settingsDialog: $('settings-dialog'), settingsForm: $('settings-form'), provider: $('api-provider'), apiKey: $('api-key'), apiUrl: $('api-url'),
     customToken: $('custom-token'), rebrickableFields: $('rebrickable-fields'), customFields: $('custom-fields'), exportButton: $('export-button'),
-    importButton: $('import-button'), importFile: $('import-file'), printButton: $('print-button'), printArea: $('print-area'), toast: $('toast'),
-    importQrButton: $('import-qr-button'), qrDialog: $('qr-import-dialog'), qrVideo: $('qr-video'), qrStatus: $('qr-scan-status'), qrImage: $('qr-image-file'),
+    importButton: $('import-button'), importFile: $('import-file'), importQrButton: $('import-qr-button'), qrDialog: $('qr-import-dialog'), qrVideo: $('qr-video'), qrStatus: $('qr-scan-status'), qrImage: $('qr-image-file'), printButton: $('print-button'), printArea: $('print-area'), toast: $('toast'),
   };
-  let state = { setId: '', setName: '', inventory: [], bags: [], activeBag: 'all' };
+  let state = { setId: '', setName: '', inventory: [], bags: [], activeBag: 'unassigned' };
   let mode = 'read';
   let settings = { ...defaultSettings };
+  let selectedOtherFacets = { color: new Set(), design: new Set() };
+  let facetOtherValues = { color: new Set(), design: new Set() };
   let remoteSetSuggestions = [];
   let setSuggestionTimer = null;
   let setSuggestionController = null;
   let activeSetSuggestion = -1;
   let setSuggestionOpen = false;
   let selected = new Set();
-  let selectedFacets = { color: new Set(), size: new Set(), quantity: new Set() };
+  let selectedFacets = { color: new Set(), size: new Set(), quantity: new Set(), design: new Set() };
+  let finderColorKey = '';
+  let finderSurface = '';
+  let finderGeometry = '';
+  let finderFeatures = new Set();
+  let finderCollapsed = true;
   let lastSelectedKey = null;
-  let facetsCollapsed = false;
+  let facetsCollapsed = true;
   let sortDirection = 'asc';
   let toastTimer;
   let touchRangeTimer = null;
@@ -33,6 +49,7 @@
   let touchRangeOrigin = null;
   let suppressedTouchClickKey = null;
   let suppressedTouchClickTimer = null;
+  let storedInventoryNeedsRefresh = false;
   let qrCameraStream = null;
   let qrAnimationFrame = null;
   let lastScannedQr = '';
@@ -43,13 +60,21 @@
 
   try {
     const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}');
-    state = { ...state, ...saved.state, inventory: saved.state?.inventory || [], bags: saved.state?.bags || [] };
+    if (saved.idFormat === ID_FORMAT) {
+      state = { ...state, ...saved.state, inventory: saved.state?.inventory || [], bags: saved.state?.bags || [] };
+    } else {
+      storedInventoryNeedsRefresh = Boolean(saved.state?.inventory?.length);
+    }
     settings = { ...defaultSettings, ...saved.settings };
   } catch { /* Start fresh if saved data is invalid. */ }
 
   function persist() {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify({ state, settings }));
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({ idFormat: ID_FORMAT, state, settings }));
     $('save-status').textContent = 'Saved on this device';
+  }
+  function setConnectionHint(message) {
+    els.connectionHint.textContent = message;
+    els.connectionHint.hidden = !message;
   }
   function renderSetSuggestions() {
     els.setSuggestions.innerHTML = remoteSetSuggestions.map((item, index) => {
@@ -82,10 +107,19 @@
     remoteSetSuggestions = [];
     activeSetSuggestion = -1;
     const term = query.trim();
-    if (settings.provider !== 'rebrickable' || !settings.apiKey.trim() || term.length < 2) {
+    if (term.length < 2) {
       setSuggestionOpen = false;
       renderSetSuggestions();
       els.suggestionHint.hidden = true;
+      return;
+    }
+    if (settings.provider !== 'rebrickable' || !settings.apiKey.trim()) {
+      setSuggestionOpen = false;
+      renderSetSuggestions();
+      els.suggestionHint.textContent = settings.provider !== 'rebrickable'
+        ? 'Set suggestions are available with the Rebrickable provider.'
+        : 'Add a Rebrickable API key in Settings to see set suggestions.';
+      els.suggestionHint.hidden = false;
       return;
     }
     setSuggestionOpen = true;
@@ -146,31 +180,161 @@
   function safeImage(value) {
     try { const url = new URL(value); return ['http:', 'https:'].includes(url.protocol) ? url.href : ''; } catch { return ''; }
   }
+  function partImageCandidates(item) {
+    const candidates = [];
+    const add = (value) => {
+      const url = safeImage(value);
+      if (url && !candidates.includes(url)) candidates.push(url);
+    };
+    add(item.image);
+    for (const id of [String(item.id || ''), ...(item.elementIds || []).map(String)]) {
+      if (/^\d+$/.test(id)) add(`https://cdn.rebrickable.com/media/parts/elements/${encodeURIComponent(id)}.jpg`);
+    }
+    return candidates;
+  }
+  function partImageUrl(item) { return partImageCandidates(item)[0] || ''; }
+  function imageCandidatesAttribute(candidates) {
+    return `data-image-candidates="${escapeHtml(JSON.stringify(candidates))}"`;
+  }
   function partKey(item) { return `${item.id}::${item.colorId ?? ''}`; }
+  function partIdLabel(id) {
+    const value = String(id ?? '');
+    return value.startsWith('P') ? value : `#${value}`;
+  }
   function totalQuantity(items) { return items.reduce((sum, item) => sum + (Number(item.quantity) || 0), 0); }
   function estimatePartSize(name) {
-    const match = String(name).match(/\b(\d{1,2})\s*[x×]\s*(\d{1,2})(?:\s*[x×]\s*(\d{1,2}))?\b/i);
-    if (!match) return null;
-    const dimensions = match.slice(1).filter(Boolean).map(Number);
+    const dimensions = BrickPartFinder.parseDimensions(name);
+    if (!dimensions) return null;
     return { label: dimensions.join(' × '), volume: dimensions.reduce((product, value) => product * value, 1), longest: Math.max(...dimensions) };
   }
+  function renderFinderColors() {
+    const colors = new Map();
+    for (const item of state.inventory) {
+      const key = BrickPartFinder.colorKey(item);
+      if (key && !colors.has(key)) colors.set(key, { name: item.color || key, rgb: item.colorRgb });
+    }
+    const options = [...colors.entries()].sort((a, b) => a[1].name.localeCompare(b[1].name, 'en'));
+    if (!colors.has(finderColorKey)) finderColorKey = '';
+    els.finderColorPalette.innerHTML = `<button class="finder-color-choice finder-color-any ${finderColorKey ? '' : 'active'}" type="button" data-finder-color="" aria-pressed="${!finderColorKey}"><i></i><span>Any color</span><b aria-hidden="true">✓</b></button>${options.map(([key, color]) => {
+      const rgb = /^[\da-f]{6}$/i.test(String(color.rgb || '').replace(/^#/, '')) ? `#${String(color.rgb).replace(/^#/, '')}` : '#d0cec8';
+      const active = key === finderColorKey;
+      return `<button class="finder-color-choice ${active ? 'active' : ''}" type="button" data-finder-color="${escapeHtml(key)}" aria-pressed="${active}"><i style="--finder-swatch:${rgb}"></i><span>${escapeHtml(color.name || key)}</span><b aria-hidden="true">✓</b></button>`;
+    }).join('')}`;
+    return colors;
+  }
+  function finderQuery() {
+    const dimension = (input) => {
+      if (!input.value) return null;
+      const value = Number(input.value);
+      return Number.isInteger(value) && value >= 1 && value <= 99 ? value : null;
+    };
+    return {
+      width: dimension(els.finderWidth),
+      length: dimension(els.finderLength),
+      height: dimension(els.finderHeight),
+      colorKey: finderColorKey,
+      surface: finderSurface,
+      geometry: finderGeometry,
+      features: [...finderFeatures],
+    };
+  }
+  function brickHeightEquivalent(plates) {
+    const wholeBricks = Math.floor(plates / 3), remainder = plates % 3;
+    const fraction = remainder === 1 ? '1/3' : remainder === 2 ? '2/3' : '';
+    if (wholeBricks && fraction) return `${wholeBricks} ${fraction} bricks`;
+    if (wholeBricks) return `${wholeBricks} ${wholeBricks === 1 ? 'brick' : 'bricks'}`;
+    return `${fraction || '0'} brick`;
+  }
+  function renderFinderPreview(query, colors) {
+    const color = colors.get(query.colorKey);
+    const colorRgb = String(color?.rgb || '').replace(/^#/, '');
+    const fill = /^[\da-f]{6}$/i.test(colorRgb) ? `#${colorRgb}` : (query.colorKey ? '#d0cec8' : '#c7352b');
+    const width = query.width || 1, length = query.length || 1, height = query.height || 1;
+    const block = BrickPartFinder.fitBlock(width, length, height, 250, 130, 66);
+    const frontX = 180 + (block.depthX - block.width) / 2;
+    const frontY = 102 + (block.height + block.depthY + block.widthY) / 2;
+    const frontTopLeft = { x: frontX, y: frontY - block.height };
+    const frontTopRight = { x: frontX + block.width, y: frontY - block.widthY - block.height };
+    const frontBottomRight = { x: frontX + block.width, y: frontY - block.widthY };
+    const frontBottomLeft = { x: frontX, y: frontY };
+    const backTopLeft = { x: frontTopLeft.x - block.depthX, y: frontTopLeft.y - block.depthY };
+    const backTopRight = { x: frontTopRight.x - block.depthX, y: frontTopRight.y - block.depthY };
+    const backBottomLeft = { x: frontBottomLeft.x - block.depthX, y: frontBottomLeft.y - block.depthY };
+    const pointList = (points) => points.map(({ x, y }) => `${x.toFixed(2)},${y.toFixed(2)}`).join(' ');
+    const unit = block.width / width, studRadius = unit * 0.2, studDepth = unit * 0.16;
+    const studCenters = (count) => Array.from({ length: Math.min(count, 12) }, (_, index) =>
+      (index + 0.5) * count / Math.min(count, 12),
+    );
+    const columns = query.surface === 'partial' ? [width / 2] : studCenters(width);
+    const rows = query.surface === 'partial' ? [length / 2] : studCenters(length);
+    const studs = query.surface === 'smooth' ? '' : columns.flatMap((column) => rows.map((row) => {
+      const cx = frontX + column * unit - row * unit * 0.42;
+      const cy = frontY - block.height - column * unit * 0.16 - row * unit * 0.28;
+      const rx = studRadius, ry = studRadius * 0.58;
+      return `<g class="finder-stud">
+        <path d="M ${(cx - rx).toFixed(2)} ${(cy - studDepth).toFixed(2)} A ${rx.toFixed(2)} ${ry.toFixed(2)} 0 0 1 ${(cx + rx).toFixed(2)} ${(cy - studDepth).toFixed(2)} L ${(cx + rx).toFixed(2)} ${cy.toFixed(2)} A ${rx.toFixed(2)} ${ry.toFixed(2)} 0 0 1 ${(cx - rx).toFixed(2)} ${cy.toFixed(2)} Z" fill="${fill}" stroke="#00000030" stroke-width="1"/>
+        <ellipse cx="${cx.toFixed(2)}" cy="${(cy - studDepth).toFixed(2)}" rx="${rx.toFixed(2)}" ry="${ry.toFixed(2)}" fill="${fill}" stroke="#ffffff85" stroke-width="1.2"/>
+        <ellipse cx="${cx.toFixed(2)}" cy="${(cy - studDepth).toFixed(2)}" rx="${(rx * 0.43).toFixed(2)}" ry="${(ry * 0.43).toFixed(2)}" fill="#00000018"/>
+      </g>`;
+    })).join('');
+    const colorLabel = color?.name || 'Any color';
+    const heightEquivalent = brickHeightEquivalent(height);
+    const focusedView = els.finderPreview.querySelector('.finder-brick-drawing:focus')?.dataset.pieceView;
+    const expanded = !els.finderColorSection.hidden;
+    const buttonAttrs = `class="finder-brick-drawing" data-piece-view="3d" role="button" tabindex="0" aria-controls="finder-color-section" aria-expanded="${expanded}" aria-label="${escapeHtml(`3D brick, ${width} studs wide, ${length} studs long, ${height} plates high (${heightEquivalent}). Click to choose color. Current color: ${colorLabel}.`)}"`;
+    els.finderPreview.innerHTML = `<svg class="finder-preview-svg" viewBox="0 0 360 190" role="group" aria-label="Three-dimensional piece preview">
+      <defs>
+        <linearGradient id="finder-top-shade" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#fff" stop-opacity=".42"/><stop offset="1" stop-color="#fff" stop-opacity=".06"/></linearGradient>
+        <linearGradient id="finder-front-shade" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#fff" stop-opacity=".16"/><stop offset="1" stop-color="#000" stop-opacity=".06"/></linearGradient>
+      </defs>
+      <g ${buttonAttrs}>
+        <polygon points="${pointList([frontTopLeft, frontBottomLeft, backBottomLeft, backTopLeft])}" fill="${fill}" stroke="#00000026" stroke-linejoin="round" stroke-width="1.5"/>
+        <polygon points="${pointList([frontTopRight, backTopRight, backTopLeft, frontTopLeft])}" fill="${fill}" stroke="#00000020" stroke-linejoin="round" stroke-width="1.5"/>
+        <polygon points="${pointList([frontTopLeft, frontBottomLeft, backBottomLeft, backTopLeft])}" fill="#000" opacity=".13" pointer-events="none"/>
+        <polygon points="${pointList([frontTopRight, backTopRight, backTopLeft, frontTopLeft])}" fill="url(#finder-top-shade)" pointer-events="none"/>
+        <polygon points="${pointList([frontTopLeft, frontTopRight, frontBottomRight, frontBottomLeft])}" fill="${fill}" stroke="#00000026" stroke-linejoin="round" stroke-width="1.5"/>
+        <polygon points="${pointList([frontTopLeft, frontTopRight, frontBottomRight, frontBottomLeft])}" fill="url(#finder-front-shade)" pointer-events="none"/>
+        ${studs}
+      </g>
+    </svg><span class="finder-preview-label"><strong>${width} × ${length} × ${height}</strong><small>studs × studs × ${height} plates (${heightEquivalent}) · ${escapeHtml(colorLabel)}</small></span>`;
+    if (focusedView) els.finderPreview.querySelector(`[data-piece-view="${focusedView}"]`)?.focus({ preventScroll: true });
+  }
+  function isFinderActive(query) {
+    return query.width != null || query.length != null || query.height != null || Boolean(query.colorKey)
+      || Boolean(query.surface || query.geometry || query.features.length);
+  }
+  function finderBadge(match) {
+    if (!match) return '';
+    if (match.kind === 'facet') return '';
+    const label = match.kind === 'exact' ? 'Exact match' : 'Similar';
+    return `<span class="finder-match-badge ${match.kind}">${label}</span>`;
+  }
   function quantityBand(quantity) { return quantity === 1 ? 'one' : quantity <= 5 ? 'few' : 'many'; }
-  function resetFacets() { selectedFacets = { color: new Set(), size: new Set(), quantity: new Set() }; }
+  function resetFacets() {
+    selectedFacets = { color: new Set(), size: new Set(), quantity: new Set(), design: new Set() };
+    selectedOtherFacets = { color: new Set(), design: new Set() };
+    facetOtherValues = { color: new Set(), design: new Set() };
+  }
   function facetValue(item, type) {
     if (type === 'color') return item.color || '__missing__';
-    if (type === 'size') return estimatePartSize(item.name)?.label || '__missing__';
+    if (type === 'size') return BrickPartFinder.sizeBand(item.name) || '__missing__';
+    if (type === 'design') return item.designId || item.id;
     return quantityBand(item.quantity);
   }
   function facetLabel(type, value) {
+    if (value === '__other__') return 'Other';
     if (value === '__missing__') return type === 'color' ? 'No color data' : 'Not detected';
     if (type === 'quantity') return value === 'one' ? '1 part' : value === 'few' ? '2–5 parts' : '6+ parts';
+    if (type === 'size') return value[0].toLocaleUpperCase('en') + value.slice(1);
     return value;
   }
   function displaySet() { return state.setId ? `${state.setId}${state.setName ? ` · ${state.setName}` : ''}` : 'No set loaded'; }
+  function isFallbackPartName(item) { return item.name === `Part ${item.id}`; }
   function getCountedQuantity(item) { return BrickReading.getCountedQuantity(item); }
   function getMissingParts() { return BrickReading.getMissingParts(state.inventory); }
-  function renderReadingCard(item) {
-    const image = safeImage(item.image);
+  function renderReadingCard(item, match) {
+    const imageCandidates = partImageCandidates(item);
+    const image = imageCandidates[0] || '';
     const counted = getCountedQuantity(item) ?? 0;
     const missing = item.quantity - counted;
     const checked = item.countChecked === true;
@@ -178,27 +342,54 @@
     const status = checked
       ? (missing ? `${missing} missing` : 'All present')
       : (touched ? 'Count pending' : 'Not checked');
-    const validate = !checked && touched
-      ? `<button class="count-confirm" type="button" data-count-action="validate" data-count-key="${escapeHtml(item.key)}">Validate count</button>`
-      : '';
-    const markCorrect = !checked || missing
-      ? `<button class="count-confirm" type="button" data-count-action="correct" data-count-key="${escapeHtml(item.key)}">All correct</button>`
+    const confirmCount = !checked
+      ? `<button class="count-validate" type="button" data-count-action="validate" data-count-key="${escapeHtml(item.key)}" aria-label="Validate count for ${escapeHtml(item.name)}: ${missing} missing" title="Validate counted quantity"><span aria-hidden="true">✓</span></button>`
       : '';
     return `<article class="part-card reading-card">
-      <div class="part-image">${image ? `<img src="${escapeHtml(image)}" alt="${escapeHtml(item.name)}" loading="lazy" onerror="this.hidden=true;this.nextElementSibling.hidden=false"><span class="image-fallback" hidden>▱</span>` : '<span class="image-fallback">▱</span>'}</div>
-      <div class="part-details"><p class="part-name">${escapeHtml(item.name)}</p><div class="part-meta"><span class="part-id">ID ${escapeHtml(item.id)}</span><span class="part-qty">× ${item.quantity}</span></div>${item.color ? `<div class="part-color">${escapeHtml(item.color)}</div>` : ''}</div>
+      <div class="part-image">${image ? `<img src="${escapeHtml(image)}" ${imageCandidatesAttribute(imageCandidates)} alt="${escapeHtml(item.name)}" loading="lazy"><span class="image-fallback" hidden>▱</span>` : '<span class="image-fallback">▱</span>'}</div>
+      <div class="part-details">${isFallbackPartName(item) ? '' : `<p class="part-name">${finderBadge(match)}${escapeHtml(item.name)}</p>`}<div class="part-meta"><span class="part-id">${escapeHtml(partIdLabel(item.id))}</span><span class="part-qty">× ${item.quantity}</span></div>${item.color ? `<div class="part-color">${escapeHtml(item.color)}</div>` : ''}${renderPartLinks(item)}</div>
       <div class="read-counter"><span class="read-status ${missing ? 'missing' : ''}">${status}</span><div class="count-stepper">
         <button type="button" data-count-action="decrement" data-count-key="${escapeHtml(item.key)}" aria-label="Count one fewer ${escapeHtml(item.name)}" ${counted === 0 ? 'disabled' : ''}>−</button>
         <span>${counted} <small>of ${item.quantity}</small></span>
         <button type="button" data-count-action="increment" data-count-key="${escapeHtml(item.key)}" aria-label="Count one more ${escapeHtml(item.name)}" ${counted >= item.quantity ? 'disabled' : ''}>+</button>
-      </div><div class="count-actions">${validate}${markCorrect}</div></div>
+        ${confirmCount}
+      </div></div>
     </article>`;
+  }
+  function partIdentifiers(item) {
+    const identifiers = new Map();
+    const add = (value, label) => {
+      const id = String(value || '').trim();
+      if (id && !identifiers.has(id)) identifiers.set(id, label);
+    };
+    const id = String(item.id || '').trim();
+    if (id.startsWith('P')) add(id.slice(1), id);
+    else add(id, `#${id}`);
+    for (const elementId of item.elementIds || []) add(elementId, `#${elementId}`);
+    if (item.designId) add(item.designId, `P${item.designId}`);
+    return [...identifiers].map(([value, label]) => ({ value, label }));
+  }
+  function renderPartLinks(item) {
+    const identifiers = partIdentifiers(item);
+    if (!identifiers.length) return '';
+    const sites = [
+      ['LEGO', 'https://www.lego.com/en-us/pick-and-build/pick-a-brick?query='],
+      ['Brickset', 'https://brickset.com/parts?query='],
+      ['BrickOwl', 'https://www.brickowl.com/search/catalog?query='],
+      ['BrickLink', 'https://www.bricklink.com/v2/search.page?q='],
+    ];
+    return `<details class="part-link-details"><summary>Where to buy</summary><div class="part-links">${sites.flatMap(([name, base]) => identifiers.map((id) =>
+      `<a href="${base}${encodeURIComponent(id.value)}" target="_blank" rel="noopener noreferrer" title="Search ${name} for ${escapeHtml(id.value)}">${name} ${escapeHtml(id.label)}</a>`,
+    )).join('')}</div></details>`;
   }
   function render() {
     const readMode = mode === 'read';
+    els.apiKeyBanner.hidden = !state.inventory.some(isFallbackPartName) || settings.provider !== 'rebrickable' || Boolean(settings.apiKey.trim());
     document.body.classList.toggle('read-mode', readMode);
-    els.modeToggle.textContent = readMode ? 'Edit inventory' : 'Back to reading';
-    els.modeToggle.setAttribute('aria-pressed', String(!readMode));
+    els.modeToggle.checked = !readMode;
+    els.setNumber.readOnly = readMode;
+    els.setNumber.setAttribute('aria-readonly', String(readMode));
+    els.modeSwitch.classList.toggle('editing', !readMode);
     els.bagSetLabel.textContent = displaySet();
     els.partsHeading.textContent = state.setId ? (state.setName || `Set ${state.setId}`) : 'Parts';
     const bagSymbols = ['▱', '◇', '△', '○', '☆', '⬡', '◈', '▤', '▣', '⬟'];
@@ -211,46 +402,199 @@
     const options = [`<option value="">Move to…</option>`, `<option value="__create_bag__">Create a new bag…</option>`, `<option value="__unassigned__">Unsorted</option>`, ...state.bags.map((bag) => `<option value="${escapeHtml(bag.id)}">${escapeHtml(bag.name)}</option>`)].join('');
     els.assignBag.innerHTML = options;
     const search = els.filter.value.trim().toLocaleLowerCase('en');
+    const colorOptions = renderFinderColors();
+    const dimensionLimits = BrickPartFinder.dimensionLimits(state.inventory);
+    finderDimensions.forEach((dimension) => {
+      dimension.max = dimensionLimits[dimension.key];
+      syncFinderDimension(dimension);
+    });
+    els.finderFilterControls.querySelectorAll('[data-finder-surface]').forEach((button) => {
+      const active = button.dataset.finderSurface === finderSurface;
+      button.classList.toggle('active', active);
+      button.setAttribute('aria-pressed', String(active));
+    });
+    els.finderFilterControls.querySelectorAll('[data-finder-geometry]').forEach((button) => {
+      const active = button.dataset.finderGeometry === finderGeometry;
+      button.classList.toggle('active', active);
+      button.setAttribute('aria-pressed', String(active));
+    });
+    els.finderFilterControls.querySelectorAll('[data-finder-feature]').forEach((checkbox) => {
+      checkbox.checked = finderFeatures.has(checkbox.dataset.finderFeature);
+    });
+    const query = finderQuery();
+    const finderActive = isFinderActive(query);
+    const finderMatches = new Map(BrickPartFinder.findMatches(state.inventory, query, colorOptions).map((match) => [match.item, match]));
+    els.clearFinder.hidden = !finderActive;
+    els.finderPreview.hidden = false;
+    if (!finderActive) els.finderColorSection.hidden = true;
+    renderFinderPreview(query, colorOptions);
     const inActiveBag = (item) => state.activeBag === 'all' || (state.activeBag === 'unassigned' ? !item.bagId : item.bagId === state.activeBag);
     const bagItems = state.inventory.filter(inActiveBag);
     const facetHtml = (type) => {
+      const facetItems = bagItems.filter((item) => {
+        const text = `${partIdentifiers(item).join(' ')} ${item.name} ${item.color}`.toLocaleLowerCase('en');
+        return text.includes(search) && (!finderActive || finderMatches.has(item)) && Object.entries(selectedFacets).every(([selectedType, values]) =>
+          selectedType === type || !values.size || values.has(facetValue(item, selectedType)),
+        );
+      });
       const counts = new Map();
-      for (const item of bagItems) {
+      for (const item of facetItems) {
         const value = facetValue(item, type);
         counts.set(value, (counts.get(value) || 0) + (Number(item.quantity) || 0));
       }
-      let values = [...counts.entries()];
+      const visibleValues = new Set([...counts.keys(), ...selectedFacets[type]]);
+      let values = [...visibleValues].map((value) => [value, counts.get(value) || 0])
+        .filter(([value, count]) => (count > 10 || selectedFacets[type].has(value)) && !selectedOtherFacets[type]?.has(value));
       const compareNames = (a, b) => a[0] === '__missing__' ? 1 : b[0] === '__missing__' ? -1 : facetLabel(type, a[0]).localeCompare(facetLabel(type, b[0]), 'en', { numeric: type === 'size' });
-      values.sort((a, b) => b[1] - a[1] || compareNames(a, b));
+      const sizeOrder = ['micro', 'tiny', 'small', 'medium', 'large', 'big', 'huge', '__missing__'];
+      values.sort((a, b) => type === 'size'
+        ? sizeOrder.indexOf(a[0]) - sizeOrder.indexOf(b[0])
+        : b[1] - a[1] || compareNames(a, b));
+      if (type === 'design' && values.length > 20) {
+        const displayedValues = new Set(values.filter(([value]) => selectedFacets.design.has(value)).slice(0, 20).map(([value]) => value));
+        for (const [value] of values) {
+          if (displayedValues.size >= 20) break;
+          displayedValues.add(value);
+        }
+        values = values.filter(([value]) => displayedValues.has(value));
+      }
+      if (type === 'color' || type === 'design') {
+        const individualValues = new Set(values.map(([value]) => value));
+        const otherValues = new Set([...counts.keys()].filter((value) => !individualValues.has(value)));
+        for (const value of selectedOtherFacets[type]) otherValues.add(value);
+        facetOtherValues[type] = otherValues;
+        if (otherValues.size) {
+          const otherCount = [...otherValues].reduce((sum, value) => sum + (counts.get(value) || 0), 0);
+          values.push(['__other__', otherCount]);
+        }
+      }
+      if (type === 'color') {
+        const colors = values
+          .filter(([value]) => value !== '__other__' && value !== '__missing__')
+          .map(([value, count]) => {
+            const representative = facetItems.find((item) => facetValue(item, type) === value)
+              || bagItems.find((item) => facetValue(item, type) === value);
+            return { value, count, name: facetLabel(type, value), rgb: representative?.colorRgb || '' };
+          });
+        const orderedColors = BrickPartFinder.colorSpectrumOrder(colors);
+        const selectedIndexes = orderedColors
+          .map((color, index) => selectedFacets.color.has(color.value) ? index : -1)
+          .filter((index) => index >= 0);
+        const start = selectedIndexes.length ? selectedIndexes[0] : 0;
+        const end = selectedIndexes.length ? selectedIndexes.at(-1) : Math.max(0, orderedColors.length - 1);
+        const rangeLabel = !orderedColors.length
+          ? 'No color data'
+          : !selectedFacets.color.size
+            ? 'All colors'
+          : selectedOtherFacets.color.size && !selectedIndexes.length
+            ? 'Other colors'
+            : selectedIndexes.length && end - start + 1 === selectedIndexes.length
+              ? `${orderedColors[start].name} – ${orderedColors[end].name}`
+              : selectedFacets.color.has('__missing__')
+                ? 'No color data'
+                : `${selectedIndexes.length} colors selected`;
+        const palette = orderedColors.map((color) => {
+          const rgb = /^[\da-f]{6}$/i.test(String(color.rgb).replace(/^#/, '')) ? `#${String(color.rgb).replace(/^#/, '')}` : '#d0cec8';
+          const active = selectedFacets.color.has(color.value);
+          return `<button class="color-palette-item ${active ? 'active' : ''}" type="button" data-facet-type="color" data-facet-value="${escapeHtml(color.value)}" aria-pressed="${active}" title="${escapeHtml(`${color.name}: ${color.count}`)}" aria-label="${escapeHtml(`${color.name}: ${color.count} pieces`)}"><i style="--swatch:${rgb}" aria-hidden="true"></i><b>${color.count}</b></button>`;
+        }).join('');
+        const spectrum = orderedColors.length
+          ? `linear-gradient(90deg,${orderedColors.map((color, index) => {
+            const rgb = /^[\da-f]{6}$/i.test(String(color.rgb).replace(/^#/, '')) ? `#${String(color.rgb).replace(/^#/, '')}` : '#d0cec8';
+            const stop = orderedColors.length > 1 ? `${index / (orderedColors.length - 1) * 100}%` : '';
+            return `${rgb} ${stop}`;
+          }).join(',')})`
+          : 'linear-gradient(90deg,#d0cec8,#d0cec8)';
+        const other = values.find(([value]) => value === '__other__');
+        const missing = values.find(([value]) => value === '__missing__');
+        const otherHtml = other
+          ? `<button class="facet-chip ${selectedOtherFacets.color.size ? 'active' : ''}" type="button" data-facet-type="color" data-facet-value="__other__" aria-pressed="${Boolean(selectedOtherFacets.color.size)}"><span class="facet-chip-top"><span class="facet-label">Other colors</span><span class="facet-count">${other[1]}</span></span><span class="facet-meter"><i style="width:${Math.round(other[1] / Math.max(1, ...values.map(([, count]) => count)) * 100)}%"></i></span></button>`
+          : '';
+        const missingHtml = missing
+          ? `<button class="facet-chip" type="button" data-facet-type="color" data-facet-value="__missing__" aria-pressed="${selectedFacets.color.has('__missing__')}"><span class="facet-chip-top"><span class="facet-label">No color data</span><span class="facet-count">${missing[1]}</span></span></button>`
+          : '';
+        const sliderDisabled = orderedColors.length < 2;
+        return `<div class="color-facet-visual"><div class="color-range-label"><span>Color range</span><strong>${escapeHtml(rangeLabel)}</strong></div><div class="color-range-control" style="--color-spectrum:${spectrum}"><input type="range" data-color-range="start" min="0" max="${Math.max(0, orderedColors.length - 1)}" value="${start}" aria-label="Start color" ${sliderDisabled ? 'disabled' : ''}><input type="range" data-color-range="end" min="0" max="${Math.max(0, orderedColors.length - 1)}" value="${end}" aria-label="End color" ${sliderDisabled ? 'disabled' : ''}></div><div class="color-palette" aria-label="Dominant colors">${palette}</div>${otherHtml}${missingHtml}</div>`;
+      }
+      if (type === 'design') {
+        const designs = values.filter(([value]) => value !== '__other__' && value !== '__missing__');
+        const palette = designs.map(([value, count]) => {
+          const representative = facetItems.find((item) => facetValue(item, type) === value)
+            || bagItems.find((item) => facetValue(item, type) === value);
+          const image = representative ? safeImage(partImageUrl(representative)) : '';
+          const active = selectedFacets.design.has(value);
+          return `<button class="design-palette-item ${active ? 'active' : ''}" type="button" data-facet-type="design" data-facet-value="${escapeHtml(value)}" aria-pressed="${active}" aria-label="${escapeHtml(`Design ${facetLabel(type, value)}: ${count} pieces`)}" title="${count} pieces">${image ? `<img class="design-palette-image" src="${escapeHtml(image)}" ${imageCandidatesAttribute(partImageCandidates(representative))} alt="" loading="lazy">` : '<span class="design-palette-placeholder" aria-hidden="true">▱</span>'}<b>${count}</b></button>`;
+        }).join('');
+        const other = values.find(([value]) => value === '__other__');
+        const otherHtml = other
+          ? `<button class="design-palette-item design-palette-other ${selectedOtherFacets.design.size ? 'active' : ''}" type="button" data-facet-type="design" data-facet-value="__other__" aria-pressed="${Boolean(selectedOtherFacets.design.size)}" aria-label="Other designs: ${other[1]} pieces" title="${other[1]} pieces"><span class="design-palette-placeholder">Other</span><b>${other[1]}</b></button>`
+          : '';
+        return `<div class="design-facet-visual"><div class="design-facet-palette">${palette}${otherHtml}</div></div>`;
+      }
       const maxCount = Math.max(1, ...values.map(([, count]) => count));
       return values.map(([value, count]) => {
-        const active = selectedFacets[type].has(value);
+        const active = value === '__other__'
+          ? selectedOtherFacets[type].size > 0
+          : selectedFacets[type].has(value);
         const width = Math.round(count / maxCount * 100);
-        const rgb = type === 'color' ? bagItems.find((item) => facetValue(item, type) === value)?.colorRgb : '';
+        const representative = facetItems.find((item) => facetValue(item, type) === value)
+          || bagItems.find((item) => facetValue(item, type) === value);
+        const rgb = type === 'color' ? representative?.colorRgb : '';
         const swatch = rgb && /^[0-9a-f]{6}$/i.test(rgb) ? `<i class="facet-swatch" style="--swatch:#${rgb}" aria-hidden="true"></i>` : '';
-        return `<button class="facet-chip ${active ? 'active' : ''}" type="button" data-facet-type="${type}" data-facet-value="${escapeHtml(value)}" aria-pressed="${active}"><span class="facet-chip-top">${swatch}<span class="facet-label">${escapeHtml(facetLabel(type, value))}</span><span class="facet-count">${count}</span></span><span class="facet-meter"><i style="width:${width}%"></i></span></button>`;
+        const representativeImage = representative ? safeImage(partImageUrl(representative)) : '';
+        const image = type === 'design' && representativeImage
+          ? `<img class="design-facet-image" src="${escapeHtml(representativeImage)}" ${imageCandidatesAttribute(partImageCandidates(representative))} alt="" loading="lazy">`
+          : '';
+        return `<button class="facet-chip ${active ? 'active' : ''}" type="button" data-facet-type="${type}" data-facet-value="${escapeHtml(value)}" aria-pressed="${active}">${image}<span class="facet-chip-top">${swatch}<span class="facet-label">${escapeHtml(facetLabel(type, value))}</span><span class="facet-count">${count}</span></span><span class="facet-meter"><i style="width:${width}%"></i></span></button>`;
       }).join('');
     }; 
-    els.facetPanel.hidden = bagItems.length === 0;
+    const facetGroups = [
+      [els.colorFacets, $('color-facet-group'), 'color'],
+      [els.sizeFacets, $('size-facet-group'), 'size'],
+      [els.quantityFacets, $('quantity-facet-group'), 'quantity'],
+      [els.designFacets, $('design-facet-group'), 'design'],
+    ];
+    for (const [container, group, type] of facetGroups) {
+      container.innerHTML = facetHtml(type);
+      group.hidden = !container.childElementCount;
+    }
+    els.facetPanel.hidden = facetGroups.every(([, group]) => group.hidden);
+    els.clearFacets.hidden = !Object.values(selectedFacets).some((values) => values.size);
     els.selectionHint.hidden = state.inventory.length === 0;
-    els.colorFacets.innerHTML = facetHtml('color');
-    els.sizeFacets.innerHTML = facetHtml('size');
-    els.quantityFacets.innerHTML = facetHtml('quantity');
     els.facetsContent.hidden = facetsCollapsed;
     els.facetToggle.textContent = facetsCollapsed ? 'Expand +' : 'Collapse −';
     els.facetToggle.setAttribute('aria-expanded', String(!facetsCollapsed));
     els.facetToggle.setAttribute('aria-label', facetsCollapsed ? 'Expand facets' : 'Collapse facets');
     let items = bagItems.filter((item) => {
-      const text = `${item.id} ${item.name} ${item.color}`.toLocaleLowerCase('en');
+      const text = `${partIdentifiers(item).join(' ')} ${item.name} ${item.color}`.toLocaleLowerCase('en');
       const matchesSearch = text.includes(search);
       const matchesFacets = Object.entries(selectedFacets).every(([type, values]) => !values.size || values.has(facetValue(item, type)));
-      return matchesSearch && matchesFacets;
+      return matchesSearch && matchesFacets && (!finderActive || finderMatches.has(item));
     });
+    const exactCount = items.filter((item) => finderMatches.get(item)?.kind === 'exact').length;
+    const similarCount = items.filter((item) => finderMatches.get(item)?.kind === 'similar').length;
+    els.finderSummary.hidden = !finderActive;
+    const hasDimensionOrColorFilter = query.width != null || query.length != null || query.height != null || Boolean(query.colorKey);
+    els.finderSummary.textContent = !finderActive
+      ? ''
+      : !hasDimensionOrColorFilter
+        ? items.length
+          ? `${items.length} piece${items.length === 1 ? '' : 's'} match the selected shape filters.`
+          : 'No pieces match the selected shape filters.'
+      : items.length
+        ? `${exactCount} exact match${exactCount === 1 ? '' : 'es'} · ${similarCount} similar piece${similarCount === 1 ? '' : 's'}`
+        : 'No exact or similar pieces match. Try changing the dimensions or color.';
     const direction = sortDirection === 'asc' ? 1 : -1;
     for (const option of els.sortSecondary.options) option.disabled = Boolean(option.value && option.value === els.sort.value);
     if (els.sortSecondary.value === els.sort.value) els.sortSecondary.value = '';
     const criteria = [els.sort.value, els.sortSecondary.value].filter(Boolean);
     items.sort((a, b) => {
+      if (finderActive) {
+        const matchA = finderMatches.get(a), matchB = finderMatches.get(b);
+        const matchOrder = (matchA.kind === matchB.kind ? 0 : matchA.kind === 'exact' ? -1 : 1);
+        if (matchOrder) return matchOrder;
+        if (matchA.score !== matchB.score) return matchA.score - matchB.score;
+      }
       for (const criterion of criteria) {
         let comparison = 0;
         if (criterion === 'size') {
@@ -260,6 +604,7 @@
           if (!sizeA && !sizeB) continue;
           comparison = sizeA.volume - sizeB.volume || sizeA.longest - sizeB.longest;
         } else if (criterion === 'quantity') comparison = a.quantity - b.quantity;
+        else if (criterion === 'design') comparison = String(a.designId || a.id).localeCompare(String(b.designId || b.id), 'en', { numeric: true });
         else if (criterion === 'id') comparison = a.id.localeCompare(b.id, 'en', { numeric: true });
         else if (criterion === 'color') comparison = a.color.localeCompare(b.color, 'en');
         else comparison = a.name.localeCompare(b.name, 'en');
@@ -278,13 +623,14 @@
     const total = totalQuantity(items);
     els.partsCount.textContent = `${total} part${total === 1 ? '' : 's'}`;
     els.grid.innerHTML = items.map((item) => {
-      if (readMode) return renderReadingCard(item);
-      const image = safeImage(item.image);
+      if (readMode) return renderReadingCard(item, finderMatches.get(item));
+      const imageCandidates = partImageCandidates(item);
+      const image = imageCandidates[0] || '';
       const checked = selected.has(item.key);
       return `<article class="part-card ${checked ? 'selected' : ''}" draggable="true" title="Drag to move · Shift-click to select a range">
         <input class="card-select" type="checkbox" data-select="${escapeHtml(item.key)}" aria-label="Select ${escapeHtml(item.name)}" ${checked ? 'checked' : ''}>
-        <div class="part-image">${image ? `<img src="${escapeHtml(image)}" alt="${escapeHtml(item.name)}" loading="lazy" onerror="this.hidden=true;this.nextElementSibling.hidden=false"><span class="image-fallback" hidden>▱</span>` : '<span class="image-fallback">▱</span>'}</div>
-        <div class="part-details"><p class="part-name">${escapeHtml(item.name)}</p><div class="part-meta"><span class="part-id">ID ${escapeHtml(item.id)}</span><span class="part-qty">× ${item.quantity}</span></div>${item.color ? `<div class="part-color">${escapeHtml(item.color)}</div>` : ''}</div>
+        <div class="part-image">${image ? `<img src="${escapeHtml(image)}" ${imageCandidatesAttribute(imageCandidates)} alt="${escapeHtml(item.name)}" loading="lazy"><span class="image-fallback" hidden>▱</span>` : '<span class="image-fallback">▱</span>'}</div>
+        <div class="part-details">${isFallbackPartName(item) ? '' : `<p class="part-name">${finderBadge(finderMatches.get(item))}${escapeHtml(item.name)}</p>`}<div class="part-meta"><span class="part-id">${escapeHtml(partIdLabel(item.id))}</span><span class="part-qty">× ${item.quantity}</span></div>${item.color ? `<div class="part-color">${escapeHtml(item.color)}</div>` : ''}${renderPartLinks(item)}</div>
       </article>`;
     }).join('');
     const hasInventory = state.inventory.length > 0;
@@ -294,30 +640,11 @@
     const missingPieces = totalQuantity(missing.map((item) => ({ quantity: item.missingQuantity })));
     els.missingSummary.textContent = missing.length
       ? `${missingPieces} missing piece${missingPieces === 1 ? '' : 's'} across ${missing.length} part type${missing.length === 1 ? '' : 's'}.`
-      : 'No shortages recorded. Tap All correct or count with +/−, then validate.';
+      : 'Parts start at the expected quantity. Adjust if needed, then use ✓ to validate each count.';
     els.printMissing.disabled = missing.length === 0;
     els.shareMissing.disabled = missing.length === 0;
     els.selectionBar.hidden = readMode || selected.size === 0;
     els.selectionCount.textContent = selected.size;
-  }
-  function normalizePart(row) {
-    const part = row.part || row;
-    const color = row.color || {};
-    const id = String(part.part_num ?? part.id ?? row.part_num ?? row.id ?? '').trim();
-    if (!id) return null;
-    const colorId = color.id ?? row.color_id ?? '';
-    const normalized = {
-      id,
-      name: String(part.name ?? row.name ?? `Part ${id}`),
-      quantity: Math.max(1, Number(row.quantity ?? row.qty ?? 1) || 1),
-      image: String(part.part_img_url ?? part.image_url ?? row.part_img_url ?? row.image ?? ''),
-      color: String(color.name ?? row.color_name ?? ''),
-      colorId: String(colorId),
-      colorRgb: String(color.rgb ?? row.color_rgb ?? '').replace(/^#/, ''),
-      bagId: '',
-    };
-    normalized.key = partKey(normalized);
-    return normalized;
   }
   async function fetchInventory(setId) {
     let url, headers = {};
@@ -353,9 +680,14 @@
     if (!all.length) throw new Error('No parts found for this set.');
     const merged = new Map();
     for (const row of all) {
-      const item = normalizePart(row);
-      if (!item) continue;
-      if (merged.has(item.key)) merged.get(item.key).quantity += item.quantity;
+      const item = BrickPartNormalization.normalize(row);
+      if (merged.has(item.key)) {
+        const existing = merged.get(item.key);
+        existing.quantity += item.quantity;
+        existing.elementIds = [...new Set([...(existing.elementIds || []), ...item.elementIds])];
+        if (!existing.designId) existing.designId = item.designId;
+        if (!existing.image && item.image) existing.image = item.image;
+      }
       else merged.set(item.key, item);
     }
     return [...merged.values()];
@@ -365,21 +697,38 @@
       ? Boolean(settings.apiKey.trim())
       : Boolean(settings.apiUrl.trim() && settings.apiUrl.includes('{set}'));
   }
+  function connectionHintText() {
+    if (storedInventoryNeedsRefresh) return 'Stored inventory ignored because its IDs are unverified. Reload the set or import Element ID Markdown.';
+    if (settings.provider === 'rebrickable') {
+      return settings.apiKey
+        ? ''
+        : 'Optional: add a Rebrickable API key in Settings for part photos, names, and richer inventory details.';
+    }
+    return settings.apiUrl ? 'Custom API configured.' : 'Configure an API in Settings to load inventory details.';
+  }
   async function enrichImportedParts(setId, importedItems) {
     const apiItems = await fetchInventory(setId);
-    const apiItemByKey = new Map(), apiItemById = new Map();
+    const apiItemByKey = new Map(), apiItemById = new Map(), apiItemByDesign = new Map();
     for (const item of apiItems) {
       if (!apiItemByKey.has(partKey(item))) apiItemByKey.set(partKey(item), item);
-      if (!apiItemById.has(item.id)) apiItemById.set(item.id, item);
+      for (const id of item.elementIds || [item.id]) if (!apiItemById.has(id)) apiItemById.set(id, item);
+      if (item.designId && !apiItemByDesign.has(`${item.designId}::${item.colorId}`)) {
+        apiItemByDesign.set(`${item.designId}::${item.colorId}`, item);
+      }
     }
     let enriched = 0;
     for (const item of importedItems) {
-      const apiItem = apiItemByKey.get(partKey(item)) || apiItemById.get(item.id);
+      const apiItem = apiItemByKey.get(partKey(item))
+        || (item.elementIds || [item.id]).map((id) => apiItemById.get(id)).find(Boolean)
+        || apiItemById.get(item.id)
+        || apiItemByDesign.get(`${item.designId || item.id}::${item.colorId}`);
       if (!apiItem) continue;
       item.name = apiItem.name || item.name;
       item.image = apiItem.image || item.image;
       item.color = apiItem.color || item.color;
       item.colorRgb = apiItem.colorRgb || item.colorRgb;
+      item.designId = apiItem.designId || item.designId;
+      item.elementIds = [...new Set([item.id, ...(item.elementIds || []), ...(apiItem.elementIds || [])])];
       enriched++;
     }
     if (state.inventory === importedItems) { persist(); render(); }
@@ -390,14 +739,17 @@
     const setId = els.setNumber.value.trim();
     if (!setId) { toast('Enter a set number.'); els.setNumber.focus(); return; }
     els.loadSet.disabled = true;
+    els.loadSet.classList.add('is-loading');
+    els.loadSet.setAttribute('aria-busy', 'true');
+    els.loadSetLabel.textContent = 'Loading…';
     els.loading.hidden = false;
     els.empty.hidden = true;
     els.grid.hidden = true;
     try {
       const inventory = await fetchInventory(setId);
-      state = { setId, setName: '', inventory, bags: [], activeBag: 'all' };
+      state = { setId, setName: '', inventory, bags: [], activeBag: 'unassigned' };
       selected.clear(); lastSelectedKey = null; resetFacets(); persist(); render();
-      els.connectionHint.textContent = `${inventory.length} part entries loaded · select parts to sort them.`;
+      setConnectionHint(`${inventory.length} part entries loaded · select parts to sort them.`);
       toast(`Loaded ${inventory.length} part entries for ${setId}.`);
     } catch (error) {
       els.empty.hidden = state.inventory.length > 0;
@@ -406,6 +758,9 @@
     } finally {
       els.loading.hidden = true;
       els.loadSet.disabled = false;
+      els.loadSet.classList.remove('is-loading');
+      els.loadSet.removeAttribute('aria-busy');
+      els.loadSetLabel.textContent = 'Load';
       render();
     }
   }
@@ -447,54 +802,17 @@
     resetFacets(); selected.clear(); lastSelectedKey = null;
     persist(); render();
   }
-  function markdownEscape(value) { return String(value || '').replaceAll('\\', '\\\\').replaceAll('|', '\\|').replace(/[\r\n]+/g, ' '); }
   function exportMarkdown() {
     if (!state.setId && !state.inventory.length) { toast('Nothing to export.'); return; }
-    const lines = [`# ${markdownEscape(state.setId || 'Unnumbered set')}`, ''];
-    const groups = [{ id: '', name: 'Unsorted' }, ...state.bags];
-    for (const bag of groups) {
-      const items = state.inventory.filter((item) => (item.bagId || '') === bag.id);
-      if (!items.length) continue;
-      lines.push(`## ${markdownEscape(bag.name)}`);
-      for (const item of items) lines.push(`- [ ] \`${markdownEscape(item.id)}\` × ${item.quantity}`);
-      lines.push('');
-    }
-    const blob = new Blob([lines.join('\n')], { type: 'text/markdown;charset=utf-8' });
+    const markdown = BrickMarkdownTransfer.serialize(state);
+    const blob = new Blob([markdown], { type: 'text/markdown;charset=utf-8' });
     const link = Object.assign(document.createElement('a'), { href: URL.createObjectURL(blob), download: `${(state.setId || 'lego').replace(/[^\w.-]/g, '_')}.md` });
     link.click(); URL.revokeObjectURL(link.href); toast('Markdown exported.');
   }
   function importMarkdown(content) {
-    let setId = '', setName = '', currentBag = '', currentName = '';
-    const inventory = new Map(); const bags = [];
-    for (const raw of content.split(/\r?\n/)) {
-      const heading = raw.match(/^#\s+(?:(?:set|boîte):\s*)?(.+)$/i);
-      if (heading) {
-        const meta = heading[1].split(/\s+—\s+/);
-        setId = meta.shift().trim(); setName = meta.join(' — ').trim(); continue;
-      }
-      const bagHeading = raw.match(/^##\s+(?:(?:bag|sachet):\s*)?(.+)$/i);
-      if (bagHeading) {
-        currentName = bagHeading[1].trim();
-        if (/^(?:unsorted|à trier)$/i.test(currentName)) currentBag = '';
-        else {
-          let bag = bags.find((item) => item.name === currentName);
-          if (!bag) { bag = { id: `bag-import-${bags.length + 1}`, name: currentName }; bags.push(bag); }
-          currentBag = bag.id;
-        }
-        continue;
-      }
-      const line = raw.match(/^\s*-\s+\[[ xX]\]\s+`([^`]+)`\s+(?:×|x)\s*(\d+)(?:\s+—\s+(.+))?\s*$/);
-      if (!line) continue;
-      const id = line[1].trim(), quantity = Math.max(1, Number(line[2]) || 1);
-      const item = { id, name: `Part ${id}`, quantity, image: '', color: '', colorId: '', colorRgb: '', bagId: currentBag };
-      item.key = `${partKey(item)}@${currentBag}`;
-      if (inventory.has(item.key)) inventory.get(item.key).quantity += quantity;
-      else inventory.set(item.key, item);
-    }
-    if (!inventory.size) throw new Error('No parts recognized. This does not look like a Brick Markdown export.');
-    state = { setId, setName, inventory: [...inventory.values()], bags, activeBag: 'all' };
-    selected.clear(); lastSelectedKey = null; resetFacets(); els.setNumber.value = setId; persist(); render();
-    els.connectionHint.textContent = `${state.inventory.length} part entries imported from Markdown.`;
+    state = BrickMarkdownTransfer.deserialize(content);
+    selected.clear(); lastSelectedKey = null; resetFacets(); els.setNumber.value = state.setId; persist(); render();
+    setConnectionHint(`${state.inventory.length} part entries imported from Markdown.`);
   }
   function makeQrSvg(urlPrefix, payload) {
     let qr = null, level = '';
@@ -510,8 +828,13 @@
         if (!String(error).startsWith('code length overflow')) throw error;
       }
     }
-    if (!qr) throw new Error('This inventory is too large to fit in a QR code.');
+    if (!qr) {
+      const error = new Error('This transfer exceeds the maximum capacity of one QR code.');
+      error.code = 'QR_TOO_LARGE';
+      throw error;
+    }
     const size = qr.getModuleCount();
+    const version = (size - 17) / 4;
     const paths = [];
     for (let row = 0; row < size; row++) {
       for (let column = 0; column < size; column++) {
@@ -519,16 +842,17 @@
       }
     }
     const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="-4 -4 ${size + 8} ${size + 8}" role="img" aria-label="Brick inventory QR code"><rect x="-4" y="-4" width="${size + 8}" height="${size + 8}" fill="#fff"/><path d="${paths.join('')}" fill="#000"/></svg>`;
-    return { svg, level, version: (size - 17) / 4 };
+    return { svg, level, version, sizeMm: BrickQRTransfer.printSizeMm(version) };
   }
-  function qrUrlPrefix() {
+  function qrUrlBase() {
     if (!['https:', 'http:'].includes(location.protocol)) {
       throw new Error('Print the QR from the hosted site so its link can be opened on another device.');
     }
     const url = new URL(location.href);
     url.hash = '';
-    return `${url.href}#qr=`;
+    return url.href;
   }
+  function qrUrlPrefix() { return `${qrUrlBase()}#qr=`; }
   async function printInventory() {
     if (!state.inventory.length) { toast('Load or import a set before printing.'); return; }
     els.printButton.disabled = true;
@@ -539,15 +863,93 @@
         inventory: state.inventory.map((item) => ({ ...item })),
       };
       const transfer = await BrickQRTransfer.encode(printState);
-      const qr = makeQrSvg(qrUrlPrefix(), transfer.urlPayload);
-      const groups = [{ id: '', name: 'Unsorted' }, ...printState.bags].filter((bag) => printState.inventory.some((item) => (item.bagId || '') === bag.id));
-      els.printArea.innerHTML = `<header class="print-header"><h1>Set ${escapeHtml(printState.setId || 'no number')}${printState.setName ? ` — ${escapeHtml(printState.setName)}` : ''}</h1><p>${printState.inventory.length} part entries · ${totalQuantity(printState.inventory)} parts · printed ${new Date().toLocaleDateString('en-GB')}</p></header>${groups.map((bag) => {
+      const wholeQrPrefix = qrUrlPrefix();
+      let qrCodes;
+      try {
+        qrCodes = [{
+          ...makeQrSvg(wholeQrPrefix, transfer.urlPayload),
+          url: `${wholeQrPrefix}${transfer.urlPayload}`,
+          index: 1,
+          total: 1,
+          mode: 'whole',
+          entryCount: printState.inventory.length,
+          compressedBytes: transfer.compressedBytes,
+        }];
+      } catch (error) {
+        if (error.code !== 'QR_TOO_LARGE') throw error;
+        let lastError = error;
+        try {
+          const bagTransfer = await BrickQRTransfer.encodeBagTransfers(printState);
+          qrCodes = bagTransfer.parts.map((part) => {
+            const prefix = `${qrUrlBase()}#qrbag=${part.id}$${part.index}$${part.total}$`;
+            return {
+              ...makeQrSvg(prefix, part.payload),
+              ...part,
+              url: `${prefix}${part.payload}`,
+              mode: 'bag',
+            };
+          });
+        } catch (bagError) {
+          if (bagError.code !== 'QR_TOO_LARGE' && !/only one bag/.test(bagError.message)) throw bagError;
+          lastError = bagError.code === 'QR_TOO_LARGE' ? bagError : lastError;
+        }
+        for (const chunkLength of qrCodes ? [] : [4000, 3800, 3600, 3400, 3200, 2800, 2400, 2000, 1600]) {
+          try {
+            qrCodes = BrickQRTransfer.splitPayload(transfer.urlPayload, chunkLength).map((fragment) => {
+              const prefix = `${qrUrlBase()}#qrpart=${fragment.id}$${fragment.index}$${fragment.total}$`;
+              return {
+                ...makeQrSvg(prefix, fragment.payload),
+                url: `${prefix}${fragment.payload}`,
+                index: fragment.index,
+                total: fragment.total,
+                mode: 'fragment',
+                entryCount: printState.inventory.length,
+                compressedBytes: transfer.compressedBytes,
+              };
+            });
+            break;
+          } catch (fragmentError) {
+            if (fragmentError.code !== 'QR_TOO_LARGE') throw fragmentError;
+            lastError = fragmentError;
+          }
+        }
+        if (!qrCodes) throw lastError;
+      }
+      const bagQrCodes = new Map(qrCodes.filter((qr) => qr.mode === 'bag').map((qr) => [qr.bagId || '', qr]));
+      const groups = [{ id: '', name: 'Unsorted' }, ...printState.bags]
+        .filter((bag) => printState.inventory.some((item) => (item.bagId || '') === bag.id) || bagQrCodes.has(bag.id));
+      const renderQrPage = (qr) => {
+        const title = qr.mode === 'bag' ? `Import ${escapeHtml(qr.bagName)} into Brick` : 'Import this set into Brick';
+        const instructions = qr.mode === 'bag'
+          ? `Use your phone's camera or QR app to open every bag link in Brick. This is bag ${qr.index} of ${qr.total}.`
+          : qr.mode === 'fragment'
+            ? `Open every QR link with your phone's camera or QR app. Parts are reassembled in Brick. Part ${qr.index} of ${qr.total}.`
+            : 'Open this QR with your phone camera or QR app to open Brick and count the parts.';
+        const linkLabel = qr.mode === 'bag'
+          ? 'Open this bag in Brick'
+          : qr.mode === 'fragment'
+            ? `Open part ${qr.index} in Brick`
+            : 'Open this set in Brick';
+        const indexLabel = qr.mode === 'bag' ? `Bag ${qr.index}/${qr.total}` : `Part ${qr.index}/${qr.total}`;
+        const sequence = qr.total > 1 ? ` · ${indexLabel}` : '';
+        return `<section class="print-qr-page ${qr.mode === 'bag' ? 'print-bag-qr-page' : ''}"><h1>${title}</h1><p>${instructions}</p><div class="print-qr-code" style="--qr-size:${qr.sizeMm}mm">${qr.svg}</div><p class="print-qr-link"><a href="${escapeHtml(qr.url)}" target="_blank" rel="noopener">${linkLabel}</a></p><p class="print-qr-meta">Set ${escapeHtml(printState.setId || 'no number')} · ${qr.entryCount} entries · ${qr.compressedBytes.toLocaleString('en-GB')} compressed bytes · QR ${qr.version} / ${qr.level} · ${qr.sizeMm} mm${sequence}</p></section>`;
+      };
+      const qrPages = qrCodes.filter((qr) => qr.mode !== 'bag').map(renderQrPage).join('');
+      els.printArea.innerHTML = `<nav class="print-preview-actions" aria-label="Print preview"><p>Print preview · close the print dialog to open a QR link.</p><div><button id="print-again" class="button button-quiet" type="button">Print again</button><button id="close-print-preview" class="button button-primary" type="button">Back to inventory</button></div></nav><header class="print-header"><h1>Set ${escapeHtml(printState.setId || 'no number')}${printState.setName ? ` — ${escapeHtml(printState.setName)}` : ''}</h1><p>${printState.inventory.length} part entries · ${totalQuantity(printState.inventory)} parts · printed ${new Date().toLocaleDateString('en-GB')}</p></header>${groups.map((bag) => {
         const items = printState.inventory.filter((item) => (item.bagId || '') === bag.id);
-        return `<section class="print-bag"><h2>${escapeHtml(bag.name)} · ${totalQuantity(items)} parts</h2><table class="print-table"><thead><tr><th>Part</th><th>Part ID</th><th class="print-quantity">Quantity</th></tr></thead><tbody>${items.map((item) => {
-          const image = safeImage(item.image);
-          return `<tr><td><div class="print-part">${image ? `<img src="${escapeHtml(image)}" alt="">` : '<span class="print-no-image">▱</span>'}<span class="print-name">${escapeHtml(item.name)}</span></div></td><td class="print-id">${escapeHtml(item.id)}${item.color ? `<small>${escapeHtml(item.color)}</small>` : ''}</td><td class="print-quantity">× ${item.quantity}</td></tr>`;
-        }).join('')}</tbody><tfoot><tr><td colspan="3" class="print-page-context">Set ${escapeHtml(printState.setId || 'no number')}${printState.setName ? ` — ${escapeHtml(printState.setName)}` : ''} · ${escapeHtml(bag.name)}</td></tr></tfoot></table></section>`;
-      }).join('')}<section class="print-qr-page"><h1>Import this set into Brick</h1><p>Scan with your phone camera to open Brick and count the parts on your smartphone. You can also scan from inside Brick. No API key is needed.</p><div class="print-qr-code">${qr.svg}</div><p class="print-qr-meta">Set ${escapeHtml(printState.setId || 'no number')} · ${printState.inventory.length} entries · ${transfer.compressedBytes.toLocaleString('en-GB')} compressed bytes · QR ${qr.version} / ${qr.level}</p></section>`;
+        const bagQrPage = bagQrCodes.has(bag.id) ? renderQrPage(bagQrCodes.get(bag.id)) : '';
+        return `<section class="print-bag"><h2>${escapeHtml(bag.name)} · ${totalQuantity(items)} parts</h2><table class="print-table"><thead><tr><th>Part</th><th>ID</th><th class="print-quantity">Quantity</th></tr></thead><tbody>${items.map((item) => {
+          const imageCandidates = partImageCandidates(item);
+          const image = imageCandidates[0] || '';
+          return `<tr><td><div class="print-part">${image ? `<img src="${escapeHtml(image)}" ${imageCandidatesAttribute(imageCandidates)} alt="">` : '<span class="print-no-image">▱</span>'}${isFallbackPartName(item) ? '' : `<span class="print-name">${escapeHtml(item.name)}</span>`}</div></td><td class="print-id">${escapeHtml(partIdLabel(item.id))}${item.color ? `<small>${escapeHtml(item.color)}</small>` : ''}</td><td class="print-quantity">× ${item.quantity}</td></tr>`;
+        }).join('')}</tbody><tfoot><tr><td colspan="3" class="print-page-context">Set ${escapeHtml(printState.setId || 'no number')}${printState.setName ? ` — ${escapeHtml(printState.setName)}` : ''} · ${escapeHtml(bag.name)}</td></tr></tfoot></table>${bagQrPage}</section>`;
+      }).join('')}${qrPages}`;
+      $('print-again').addEventListener('click', () => window.print());
+      $('close-print-preview').addEventListener('click', () => {
+        document.body.classList.remove('print-preview');
+        els.printArea.replaceChildren();
+      });
+      document.body.classList.add('print-preview');
       window.print();
     } catch (error) {
       toast(`Could not create the QR print page: ${error.message || 'unsupported browser feature.'}`);
@@ -563,7 +965,7 @@
       if (!items.length) continue;
       lines.push(bag.name);
       for (const item of items) {
-        lines.push(`- ${item.name} (ID ${item.id}${item.color ? `, ${item.color}` : ''}): missing ${item.missingQuantity} of ${item.quantity}`);
+        lines.push(`- ${item.name} (${partIdLabel(item.id)}${item.color ? `, ${item.color}` : ''}): missing ${item.missingQuantity} of ${item.quantity}`);
       }
       lines.push('');
     }
@@ -576,7 +978,7 @@
       .map((bag) => ({ ...bag, items: missing.filter((item) => (item.bagId || '') === bag.id) }))
       .filter((bag) => bag.items.length);
     const missingPieces = missing.reduce((sum, item) => sum + item.missingQuantity, 0);
-    els.printArea.innerHTML = `<header class="print-header"><h1>Missing parts — Set ${escapeHtml(state.setId || 'unnumbered set')}${state.setName ? ` — ${escapeHtml(state.setName)}` : ''}</h1><p>${missingPieces} missing pieces across ${missing.length} part types · printed ${new Date().toLocaleDateString('en-GB')}</p></header>${groups.map((bag) => `<section class="print-bag"><h2>${escapeHtml(bag.name)} · ${bag.items.reduce((sum, item) => sum + item.missingQuantity, 0)} missing</h2><table class="print-table"><thead><tr><th>Part</th><th>Part ID</th><th class="print-quantity">Missing</th></tr></thead><tbody>${bag.items.map((item) => `<tr><td><div class="print-part"><span class="print-no-image">▱</span><span class="print-name">${escapeHtml(item.name)}</span></div></td><td class="print-id">${escapeHtml(item.id)}${item.color ? `<small>${escapeHtml(item.color)}</small>` : ''}</td><td class="print-quantity">× ${item.missingQuantity} of ${item.quantity}</td></tr>`).join('')}</tbody><tfoot><tr><td colspan="3" class="print-page-context">Set ${escapeHtml(state.setId || 'unnumbered set')} · ${escapeHtml(bag.name)}</td></tr></tfoot></table></section>`).join('')}`;
+    els.printArea.innerHTML = `<header class="print-header"><h1>Missing parts — Set ${escapeHtml(state.setId || 'unnumbered set')}${state.setName ? ` — ${escapeHtml(state.setName)}` : ''}</h1><p>${missingPieces} missing pieces across ${missing.length} part types · printed ${new Date().toLocaleDateString('en-GB')}</p></header>${groups.map((bag) => `<section class="print-bag"><h2>${escapeHtml(bag.name)} · ${bag.items.reduce((sum, item) => sum + item.missingQuantity, 0)} missing</h2><table class="print-table"><thead><tr><th>Part</th><th>ID</th><th class="print-quantity">Missing</th></tr></thead><tbody>${bag.items.map((item) => `<tr><td><div class="print-part"><span class="print-no-image">▱</span>${isFallbackPartName(item) ? '' : `<span class="print-name">${escapeHtml(item.name)}</span>`}</div></td><td class="print-id">${escapeHtml(partIdLabel(item.id))}${item.color ? `<small>${escapeHtml(item.color)}</small>` : ''}</td><td class="print-quantity">× ${item.missingQuantity} of ${item.quantity}</td></tr>`).join('')}</tbody><tfoot><tr><td colspan="3" class="print-page-context">Set ${escapeHtml(state.setId || 'unnumbered set')} · ${escapeHtml(bag.name)}</td></tr></tfoot></table></section>`).join('')}`;
     window.print();
   }
   async function shareMissingParts() {
@@ -604,16 +1006,81 @@
     persist();
     render();
   }
-  function stopQrCamera() {
-    qrScanSession++;
-    if (qrAnimationFrame !== null) cancelAnimationFrame(qrAnimationFrame);
-    qrAnimationFrame = null;
-    qrCameraStream?.getTracks().forEach((track) => track.stop());
-    qrCameraStream = null;
-    els.qrVideo.srcObject = null;
+  function receiveQrFragment(fragment) {
+    const storageKey = `${QR_FRAGMENT_STORAGE}${fragment.id}`;
+    const saved = JSON.parse(localStorage.getItem(storageKey) || 'null');
+    const transfer = saved || { id: fragment.id, total: fragment.total, parts: Array(fragment.total).fill(null) };
+    if (transfer.id !== fragment.id || transfer.total !== fragment.total || !Array.isArray(transfer.parts) || transfer.parts.length !== fragment.total) {
+      throw new Error('The saved QR parts do not match this transfer.');
+    }
+    const existing = transfer.parts[fragment.index - 1];
+    if (existing && existing !== fragment.payload) throw new Error('Conflicting data was received for this QR part.');
+    transfer.parts[fragment.index - 1] = fragment.payload;
+    const received = transfer.parts.filter(Boolean).length;
+    if (received < transfer.total) {
+      localStorage.setItem(storageKey, JSON.stringify(transfer));
+      return { received, total: transfer.total, payload: '' };
+    }
+    const parts = transfer.parts.map((payload, index) => ({
+      id: transfer.id,
+      index: index + 1,
+      total: transfer.total,
+      payload,
+    }));
+    const payload = BrickQRTransfer.assembleFragments(parts);
+    localStorage.removeItem(storageKey);
+    return { received, total: transfer.total, payload };
   }
-  async function importQrText(text, confirmOverwrite = false) {
-    const imported = await BrickQRTransfer.decode(text);
+  function receiveQrBagPart(part) {
+    const storageKey = `${QR_FRAGMENT_STORAGE}bag-${part.id}`;
+    const saved = JSON.parse(localStorage.getItem(storageKey) || 'null');
+    const transfer = saved || { id: part.id, total: part.total, parts: Array(part.total).fill(null) };
+    if (transfer.id !== part.id || transfer.total !== part.total || !Array.isArray(transfer.parts) || transfer.parts.length !== part.total) {
+      throw new Error('The saved bag QRs do not match this transfer.');
+    }
+    const existing = transfer.parts[part.index - 1];
+    if (existing && existing !== part.payload) throw new Error('Conflicting data was received for this bag QR.');
+    transfer.parts[part.index - 1] = part.payload;
+    localStorage.setItem(storageKey, JSON.stringify(transfer));
+    const received = transfer.parts.filter(Boolean).length;
+    if (received < transfer.total) return { received, total: transfer.total, parts: null, storageKey };
+    return {
+      received,
+      total: transfer.total,
+      storageKey,
+      parts: transfer.parts.map((payload, index) => ({ id: transfer.id, index: index + 1, total: transfer.total, payload })),
+    };
+  }
+  async function importQrPayload(text, confirmOverwrite = false) {
+    const bagPart = BrickQRTransfer.bagPartFromText(text);
+    let imported, completedBagStorageKey = '';
+    if (bagPart) {
+      const received = receiveQrBagPart(bagPart);
+      if (!received.parts) {
+        const message = `Bag QR ${bagPart.index} of ${bagPart.total} received (${received.received}/${received.total}). Open the remaining bag QR links.`;
+        toast(message);
+        return false;
+      }
+      try {
+        imported = await BrickQRTransfer.decodeBagTransfers(received.parts);
+      } catch (error) {
+        localStorage.removeItem(received.storageKey);
+        throw error;
+      }
+      completedBagStorageKey = received.storageKey;
+    } else {
+      const fragment = BrickQRTransfer.fragmentFromText(text);
+      if (fragment) {
+        const received = receiveQrFragment(fragment);
+        if (!received.payload) {
+          const message = `QR part ${fragment.index} of ${fragment.total} received (${received.received}/${received.total}). Open the remaining QR links.`;
+          toast(message);
+          return false;
+        }
+        text = `BRICKQR7:${received.payload}`;
+      }
+      imported = await BrickQRTransfer.decode(text);
+    }
     if (confirmOverwrite && state.inventory.length) {
       const setLabel = imported.setId ? `Set ${imported.setId}` : 'This inventory';
       if (!confirm(`Import ${setLabel} and replace the current set, bags, and assignments?`)) {
@@ -623,21 +1090,32 @@
     }
     stopQrCamera();
     if (els.qrDialog.open) els.qrDialog.close();
+    if (completedBagStorageKey) localStorage.removeItem(completedBagStorageKey);
     state = imported;
+    state.activeBag = 'unassigned';
     selected.clear(); lastSelectedKey = null; resetFacets();
     els.setNumber.value = state.setId;
     persist(); render();
-    els.connectionHint.textContent = `${state.inventory.length} part entries imported from QR.`;
+    setConnectionHint(`${state.inventory.length} part entries imported from QR.`);
     if (state.setId && hasConfiguredInventorySource()) {
       try {
         const enriched = await enrichImportedParts(state.setId, state.inventory);
-        toast(`QR imported. Part details loaded for ${enriched} of ${state.inventory.length} entries.`);
+        toast(`Full set restored. Details loaded for ${enriched}/${state.inventory.length}; Export to save it as Markdown.`);
       } catch (error) {
         toast(`QR imported without API details: ${error.message || 'The API could not be reached.'}`);
       }
     } else {
-      toast('QR imported. No API key is needed; part names and photos were not included.');
+      toast('Full set restored. Configure a Rebrickable API key for details, then Export to save it as Markdown.');
     }
+    return true;
+  }
+  function stopQrCamera() {
+    qrScanSession++;
+    if (qrAnimationFrame !== null) cancelAnimationFrame(qrAnimationFrame);
+    qrAnimationFrame = null;
+    qrCameraStream?.getTracks().forEach((track) => track.stop());
+    qrCameraStream = null;
+    els.qrVideo.srcObject = null;
   }
   async function scanVideoFrame(timestamp) {
     if (!qrCameraStream || !els.qrDialog.open) return;
@@ -657,20 +1135,26 @@
       if (!els.qrDialog.open) return;
       if (!result) {
         const scale = Math.min(1, 1280 / Math.max(els.qrVideo.videoWidth, els.qrVideo.videoHeight));
-        const width = Math.round(els.qrVideo.videoWidth * scale), height = Math.round(els.qrVideo.videoHeight * scale);
+        const width = Math.round(els.qrVideo.videoWidth * scale);
+        const height = Math.round(els.qrVideo.videoHeight * scale);
         if (qrScanCanvas.width !== width || qrScanCanvas.height !== height) {
-          qrScanCanvas.width = width; qrScanCanvas.height = height;
+          qrScanCanvas.width = width;
+          qrScanCanvas.height = height;
         }
         const context = qrScanCanvas.getContext('2d', { willReadFrequently: true });
-        context.drawImage(els.qrVideo, 0, 0, qrScanCanvas.width, qrScanCanvas.height);
-        const image = context.getImageData(0, 0, qrScanCanvas.width, qrScanCanvas.height);
+        if (!context) throw new Error('Camera image processing is unavailable.');
+        context.drawImage(els.qrVideo, 0, 0, width, height);
+        const image = context.getImageData(0, 0, width, height);
         result = jsQR(image.data, image.width, image.height, { inversionAttempts: 'dontInvert' });
       }
       if (result?.data && result.data !== lastScannedQr) {
         lastScannedQr = result.data;
         els.qrStatus.textContent = 'QR found. Importing…';
-        try { await importQrText(result.data); return; }
-        catch (error) { els.qrStatus.textContent = error.message || 'This QR code could not be imported.'; }
+        try {
+          if (await importQrPayload(result.data, true)) return;
+        } catch (error) {
+          els.qrStatus.textContent = error.message || 'This QR code could not be imported.';
+        }
       }
     }
     if (!els.qrDialog.open) return;
@@ -686,7 +1170,7 @@
       try {
         const formats = await BarcodeDetector.getSupportedFormats();
         if (formats.includes('qr_code')) nativeQrDetector = new BarcodeDetector({ formats: ['qr_code'] });
-      } catch { /* Use the bundled decoder when native QR detection is unavailable. */ }
+      } catch { nativeQrDetector = null; }
     }
     if (session !== qrScanSession || !els.qrDialog.open) return;
     if (!navigator.mediaDevices?.getUserMedia) {
@@ -701,7 +1185,7 @@
         return;
       }
       qrCameraStream = stream;
-      els.qrVideo.srcObject = qrCameraStream;
+      els.qrVideo.srcObject = stream;
       await els.qrVideo.play();
       els.qrStatus.textContent = 'Point the camera at a Brick QR code. Camera processing stays on this device.';
       qrAnimationFrame = requestAnimationFrame(scanVideoFrame);
@@ -712,21 +1196,24 @@
   }
   async function importQrImage(file) {
     if (!file) return;
+    let bitmap;
     try {
-      const bitmap = await createImageBitmap(file);
+      bitmap = await createImageBitmap(file);
       const canvas = document.createElement('canvas');
       const scale = Math.min(1, 2000 / Math.max(bitmap.width, bitmap.height));
-      canvas.width = Math.round(bitmap.width * scale); canvas.height = Math.round(bitmap.height * scale);
+      canvas.width = Math.round(bitmap.width * scale);
+      canvas.height = Math.round(bitmap.height * scale);
       const context = canvas.getContext('2d', { willReadFrequently: true });
-      context.drawImage(bitmap, 0, 0);
-      bitmap.close();
+      if (!context) throw new Error('QR image processing is unavailable.');
+      context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
       const image = context.getImageData(0, 0, canvas.width, canvas.height);
       const result = jsQR(image.data, image.width, image.height, { inversionAttempts: 'dontInvert' });
       if (!result) throw new Error('No QR code found in that image.');
-      await importQrText(result.data);
+      await importQrPayload(result.data, true);
     } catch (error) {
       els.qrStatus.textContent = error.message || 'The QR image could not be read.';
     } finally {
+      bitmap?.close();
       els.qrImage.value = '';
     }
   }
@@ -770,7 +1257,7 @@
     if (!event.target.closest('.set-search-control')) closeSetSuggestions();
   });
   els.addBag.addEventListener('click', addBag);
-  els.modeToggle.addEventListener('click', () => {
+  els.modeToggle.addEventListener('change', () => {
     mode = mode === 'read' ? 'edit' : 'read';
     selected.clear();
     lastSelectedKey = null;
@@ -805,15 +1292,49 @@
   });
   els.facetPanel.addEventListener('click', (event) => {
     const chip = event.target.closest('[data-facet-type]'); if (!chip) return;
-    const values = selectedFacets[chip.dataset.facetType];
+    const type = chip.dataset.facetType;
+    const values = selectedFacets[type];
     const value = chip.dataset.facetValue;
-    if (values.has(value)) values.delete(value); else values.add(value);
+    if (value === '__other__') {
+      const otherValues = facetOtherValues[type];
+      const selectedOtherValues = selectedOtherFacets[type];
+      if (!otherValues?.size) return;
+      if (selectedOtherValues.size) {
+        for (const otherValue of selectedOtherValues) values.delete(otherValue);
+        selectedOtherValues.clear();
+      } else {
+        for (const otherValue of otherValues) {
+          values.add(otherValue);
+          selectedOtherValues.add(otherValue);
+        }
+      }
+    } else if (values.has(value)) {
+      values.delete(value);
+    } else {
+      values.add(value);
+    }
     render();
     const keys = [...els.grid.querySelectorAll('[data-select]')].map((input) => input.dataset.select);
     keys.forEach((key) => selected.add(key));
     if (keys.length) lastSelectedKey = keys.at(-1);
     render();
   });
+  els.facetPanel.addEventListener('change', (event) => {
+    const range = event.target.closest('[data-color-range]');
+    if (!range) return;
+    const controls = [...els.colorFacets.querySelectorAll('[data-color-range]')];
+    const colors = [...els.colorFacets.querySelectorAll('.color-palette-item')];
+    const start = Number(controls.find((control) => control.dataset.colorRange === 'start')?.value || 0);
+    const end = Number(controls.find((control) => control.dataset.colorRange === 'end')?.value || 0);
+    selectedFacets.color = new Set(BrickPartFinder.colorRange(
+      colors.map((color) => color.dataset.facetValue),
+      start,
+      end,
+    ));
+    selectedOtherFacets.color.clear();
+    render();
+  });
+  els.clearFacets.addEventListener('click', () => { resetFacets(); render(); });
   els.facetToggle.addEventListener('click', () => { facetsCollapsed = !facetsCollapsed; render(); });
   els.selectAll.addEventListener('click', () => {
     const keys = [...els.grid.querySelectorAll('[data-select]')].map((input) => input.dataset.select);
@@ -822,6 +1343,22 @@
     lastSelectedKey = clear ? null : (keys.at(-1) || null);
     render();
   });
+  document.addEventListener('error', (event) => {
+    const image = event.target;
+    if (!(image instanceof HTMLImageElement) || !image.dataset.imageCandidates) return;
+    let candidates;
+    try { candidates = JSON.parse(image.dataset.imageCandidates); } catch { candidates = []; }
+    const nextIndex = Number(image.dataset.imageCandidateIndex || 0) + 1;
+    const next = Array.isArray(candidates) ? candidates[nextIndex] : '';
+    if (typeof next === 'string' && next) {
+      image.dataset.imageCandidateIndex = String(nextIndex);
+      image.src = next;
+      return;
+    }
+    image.hidden = true;
+    const fallback = image.nextElementSibling;
+    if (fallback?.classList.contains('image-fallback')) fallback.hidden = false;
+  }, true);
   document.addEventListener('keydown', (event) => {
     if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== 'a') return;
     if (event.target.closest?.('input, textarea, select, [contenteditable]')) return;
@@ -911,6 +1448,7 @@
       if (item) updateCount(item, control.dataset.countAction);
       return;
     }
+    if (event.target.closest('.part-link-details summary, .part-links a')) return;
     const key = card.querySelector('[data-select]').dataset.select;
     if (suppressedTouchClickKey) {
       const suppress = key === suppressedTouchClickKey;
@@ -922,6 +1460,114 @@
     togglePartSelection(key, event.shiftKey);
   });
   els.filter.addEventListener('input', render); els.sort.addEventListener('change', render);
+  const finderDimensions = [
+    { key: 'width', input: els.finderWidth, slider: els.finderWidthSlider, units: 'studs', max: 99 },
+    { key: 'length', input: els.finderLength, slider: els.finderLengthSlider, units: 'studs', max: 99 },
+    { key: 'height', input: els.finderHeight, slider: els.finderHeightSlider, units: 'plates', max: 99, equivalent: els.finderHeightBrickEquivalent },
+  ];
+  const finderDimensionsByKey = new Map(finderDimensions.map((dimension) => [dimension.key, dimension]));
+  const syncFinderDimension = ({ input, slider, units, equivalent, max }) => {
+    if (input.value && Number.isFinite(Number(input.value))) {
+      input.value = String(Math.max(1, Math.min(max, Math.round(Number(input.value)))));
+    }
+    const value = Number(input.value || 1);
+    slider.value = String(BrickPartFinder.valueToSlider(value, max));
+    const progress = (Number(slider.value) - Number(slider.min)) / (Number(slider.max) - Number(slider.min));
+    slider.style.setProperty('--finder-progress', `${progress * 100}%`);
+    input.max = String(max);
+    slider.setAttribute('aria-valuetext', `${value} ${units}`);
+    if (equivalent) equivalent.textContent = brickHeightEquivalent(value);
+    const limitLabel = slider.parentElement.querySelector('[data-finder-limit]');
+    if (limitLabel) limitLabel.textContent = units === 'plates' ? `${max} plates` : String(max);
+  };
+  finderDimensions.forEach((dimension) => {
+    const { input, slider } = dimension;
+    const sync = () => syncFinderDimension(dimension);
+    input.addEventListener('input', () => { sync(); render(); });
+    slider.addEventListener('input', () => {
+      input.value = String(BrickPartFinder.sliderToValue(slider.value, dimension.max));
+      sync();
+      render();
+    });
+    sync();
+  });
+  els.finderFilterControls.addEventListener('click', (event) => {
+    const surface = event.target.closest('[data-finder-surface]');
+    if (surface) {
+      finderSurface = finderSurface === surface.dataset.finderSurface ? '' : surface.dataset.finderSurface;
+      render();
+      return;
+    }
+    const geometry = event.target.closest('[data-finder-geometry]');
+    if (geometry) {
+      finderGeometry = finderGeometry === geometry.dataset.finderGeometry ? '' : geometry.dataset.finderGeometry;
+      render();
+    }
+  });
+  els.finderFilterControls.addEventListener('change', (event) => {
+    const feature = event.target.closest('[data-finder-feature]');
+    if (feature) {
+      if (feature.checked) finderFeatures.add(feature.dataset.finderFeature);
+      else finderFeatures.delete(feature.dataset.finderFeature);
+    }
+    render();
+  });
+  els.finderControls.addEventListener('click', (event) => {
+    const button = event.target.closest('[data-finder-step]');
+    if (!button) return;
+    const dimension = finderDimensionsByKey.get(button.dataset.finderStep);
+    if (!dimension) return;
+    const currentValue = Number(dimension.input.value || 1);
+    const value = Math.max(1, Math.min(dimension.max, currentValue + Number(button.dataset.step)));
+    if (value === currentValue && !dimension.input.value) return;
+    dimension.input.value = String(value);
+    syncFinderDimension(dimension);
+    render();
+  });
+  els.finderColorPalette.addEventListener('click', (event) => {
+    const option = event.target.closest('[data-finder-color]');
+    if (!option) return;
+    finderColorKey = option.dataset.finderColor || '';
+    render();
+  });
+  els.finderPreview.addEventListener('click', (event) => {
+    if (!event.target.closest('.finder-brick-drawing')) return;
+    els.finderColorSection.hidden = !els.finderColorSection.hidden;
+    event.target.closest('.finder-brick-drawing').setAttribute('aria-expanded', String(!els.finderColorSection.hidden));
+  });
+  els.finderPreview.addEventListener('keydown', (event) => {
+    if (!event.target.closest('.finder-brick-drawing') || (event.key !== 'Enter' && event.key !== ' ')) {
+      return;
+    }
+    event.preventDefault();
+    els.finderColorSection.hidden = !els.finderColorSection.hidden;
+    event.target.closest('.finder-brick-drawing').setAttribute('aria-expanded', String(!els.finderColorSection.hidden));
+  });
+  els.closeFinderColors.addEventListener('click', () => {
+    els.finderColorSection.hidden = true;
+    els.finderPreview.querySelector('.finder-brick-drawing')?.setAttribute('aria-expanded', 'false');
+  });
+  els.clearFinder.addEventListener('click', () => {
+    els.finderWidth.value = '';
+    els.finderLength.value = '';
+    els.finderHeight.value = '';
+    finderColorKey = '';
+    els.finderColorSection.hidden = true;
+    finderSurface = '';
+    finderGeometry = '';
+    finderFeatures.clear();
+    finderDimensions.forEach((dimension) => {
+      dimension.input.value = '';
+      syncFinderDimension(dimension);
+    });
+    render();
+  });
+  els.toggleFinder.addEventListener('click', () => {
+    finderCollapsed = !finderCollapsed;
+    els.finderContent.hidden = finderCollapsed;
+    els.toggleFinder.textContent = finderCollapsed ? 'Expand +' : 'Collapse −';
+    els.toggleFinder.setAttribute('aria-expanded', String(!finderCollapsed));
+  });
   els.sortDirection.addEventListener('click', () => { sortDirection = sortDirection === 'asc' ? 'desc' : 'asc'; render(); });
   els.assignBag.addEventListener('change', () => {
     if (els.assignBag.value !== '__create_bag__') return;
@@ -930,16 +1576,31 @@
   });
   els.assign.addEventListener('click', assignSelected);
   els.clearSelection.addEventListener('click', () => { selected.clear(); lastSelectedKey = null; render(); });
-  els.settingsButton.addEventListener('click', () => { syncSettingsForm(); els.settingsDialog.showModal(); });
+  function openSettings() {
+    syncSettingsForm();
+    els.settingsDialog.showModal();
+  }
+  els.settingsButton.addEventListener('click', openSettings);
+  els.configureApiKey.addEventListener('click', openSettings);
   els.provider.addEventListener('change', () => { const custom = els.provider.value === 'custom'; els.customFields.hidden = !custom; els.rebrickableFields.hidden = custom; });
-  els.settingsForm.addEventListener('submit', (event) => {
+  els.settingsForm.addEventListener('submit', async (event) => {
     if (event.submitter?.value !== 'save') return;
     event.preventDefault();
     settings = { provider: els.provider.value, apiKey: els.apiKey.value.trim(), apiUrl: els.apiUrl.value.trim(), customToken: els.customToken.value.trim() };
     persist(); els.settingsDialog.close();
     scheduleSetSuggestions(els.setNumber.value);
-    els.connectionHint.textContent = settings.provider === 'rebrickable' ? (settings.apiKey ? 'Rebrickable API configured.' : 'Add a Rebrickable API key in Settings.') : (settings.apiUrl ? 'Custom API configured.' : 'Configure a custom API URL in Settings.');
-    toast('Settings saved.');
+    setConnectionHint(connectionHintText());
+    render();
+    if (state.setId && hasConfiguredInventorySource() && state.inventory.some(isFallbackPartName)) {
+      try {
+        const enriched = await enrichImportedParts(state.setId, state.inventory);
+        toast(`Settings saved. Part details loaded for ${enriched} of ${state.inventory.length} entries.`);
+      } catch (error) {
+        toast(`Settings saved, but part details could not be loaded: ${error.message || 'Check the API connection.'}`);
+      }
+    } else {
+      toast('Settings saved.');
+    }
   });
   els.exportButton.addEventListener('click', exportMarkdown);
   els.importButton.addEventListener('click', () => els.importFile.click());
@@ -969,13 +1630,25 @@
 
   if (state.setId) els.setNumber.value = state.setId;
   renderSetSuggestions();
-  els.connectionHint.textContent = settings.provider === 'rebrickable' ? (settings.apiKey ? 'Rebrickable API configured.' : 'Add a Rebrickable API key in Settings.') : (settings.apiUrl ? 'Custom API configured.' : 'Configure a custom API URL in Settings.');
+  setConnectionHint(connectionHintText());
   render();
   const incomingQrPayload = BrickQRTransfer.urlPayloadFromHash(location.hash);
+  const incomingQrBagPart = BrickQRTransfer.bagPartFromHash(location.hash);
+  const incomingQrFragment = BrickQRTransfer.fragmentFromHash(location.hash);
   if (incomingQrPayload) {
     history.replaceState(null, '', `${location.pathname}${location.search}`);
-    importQrText(`BRICKQR2:${incomingQrPayload}`, true).catch((error) => {
+    importQrPayload(`BRICKQR7:${incomingQrPayload}`, true).catch((error) => {
       toast(`QR link could not be imported: ${error.message || 'invalid transfer.'}`);
+    });
+  } else if (incomingQrBagPart) {
+    history.replaceState(null, '', `${location.pathname}${location.search}`);
+    importQrPayload(`#qrbag=${incomingQrBagPart.id}$${incomingQrBagPart.index}$${incomingQrBagPart.total}$${incomingQrBagPart.payload}`, true).catch((error) => {
+      toast(`Bag QR could not be imported: ${error.message || 'invalid transfer.'}`);
+    });
+  } else if (incomingQrFragment) {
+    history.replaceState(null, '', `${location.pathname}${location.search}`);
+    importQrPayload(`#qrpart=${incomingQrFragment.id}$${incomingQrFragment.index}$${incomingQrFragment.total}$${incomingQrFragment.payload}`, true).catch((error) => {
+      toast(`QR part could not be imported: ${error.message || 'invalid transfer.'}`);
     });
   }
   if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('./sw.js').catch(() => {});
