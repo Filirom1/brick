@@ -99,7 +99,7 @@ test('dimension limits follow the largest dimensions available in the inventory'
   assert.deepEqual(finder.dimensionLimits([{ name: 'Plate 2 x 4' }]), { width: 4, length: 4, height: 1 });
 });
 
-test('estimated size uses granular brick-volume bands with a plate-sized micro band', () => {
+test('estimated size doubles brick-volume bands after the plate-sized micro band', () => {
   assert.equal(finder.sizeBand('Plate 1 x 1'), 'micro');
   assert.equal(finder.sizeBand('Plant, Flower, Plate Round 1 x 1 with 5 Petals'), 'micro');
   assert.equal(finder.sizeBand('Tile Round 1 x 1 with Compass Print'), 'micro');
@@ -107,14 +107,12 @@ test('estimated size uses granular brick-volume bands with a plate-sized micro b
   assert.equal(finder.sizeBand("Tile Round 1 x 1 Half Circle with Reddish Brown 'W' on Gold Background Print"), 'micro');
   assert.equal(finder.sizeBand('Tile Round 1 x 1 Half Circle'), 'micro');
   assert.equal(finder.sizeBand('Tile Round 1 x 1'), 'micro');
-  assert.equal(finder.sizeBand('Brick 1 x 1'), 'tiny');
-  assert.equal(finder.sizeBand('Bracket 1 x 1 - 1 x 2'), 'tiny');
-  assert.equal(finder.sizeBand('Inverted Cone 1 x 1 [Top Groove]'), 'tiny');
-  assert.equal(finder.sizeBand('Plate 2 x 4'), 'small');
-  assert.equal(finder.sizeBand('Brick 2 x 4'), 'medium');
-  assert.equal(finder.sizeBand('Brick 4 x 4 x 2'), 'large');
-  assert.equal(finder.sizeBand('Brick 4 x 8 x 2'), 'big');
-  assert.equal(finder.sizeBand('Brick 8 x 8 x 3'), 'huge');
+  assert.equal(finder.sizeBand('Plate 1 x 2'), 'tiny');
+  assert.equal(finder.sizeBand('Brick 1 x 1'), 'small');
+  assert.equal(finder.sizeBand('Plate 2 x 4'), 'medium');
+  assert.equal(finder.sizeBand('Plate 4 x 4'), 'large');
+  assert.equal(finder.sizeBand('Brick 2 x 4 x 1'), 'big');
+  assert.equal(finder.sizeBand('Brick 4 x 8 x 2'), 'huge');
   assert.equal(finder.sizeBand('Round brick'), null);
 });
 

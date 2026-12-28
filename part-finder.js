@@ -117,12 +117,11 @@
     const dimensions = parseDimensions(name);
     if (!dimensions) return null;
     const volume = dimensions[0] * dimensions[1] * (dimensions[2] || 3) / 3;
-    if (volume <= 1 / 3) return 'micro';
-    if (volume <= 1) return 'tiny';
-    if (volume <= 4) return 'small';
-    if (volume <= 12) return 'medium';
-    if (volume <= 36) return 'large';
-    if (volume <= 100) return 'big';
+    let maxVolume = 1 / 3;
+    for (const band of ['micro', 'tiny', 'small', 'medium', 'large', 'big']) {
+      if (volume <= maxVolume) return band;
+      maxVolume *= 2;
+    }
     return 'huge';
   }
 
