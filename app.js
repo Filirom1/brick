@@ -412,7 +412,9 @@
         : complete
           ? `All ${totalQuantity(inventory)} pieces counted · none missing.`
           : 'No pieces to count.';
-    els.shareMissing.disabled = missing.length === 0;
+    const inventoryDone = BrickReading.isInventoryChecked(inventory);
+    els.shareMissing.disabled = inventory.length === 0;
+    $('share-missing-label').textContent = missing.length > 0 ? 'Share missing list' : inventoryDone ? 'Share inventory done' : 'Share inventory status';
   }
   function inventoryForBag(bagId) {
     const regularInventory = state.inventory.filter((item) => !item.isSpare);
@@ -1254,6 +1256,11 @@
     clearTimeout(timeout);
     if (!loaded) toast('Some images are still loading; printing anyway.');
   }
+  const CHECK_COLUMNS = 14;
+  const checkHead = '<th class="print-check">&#10003;</th>'.repeat(CHECK_COLUMNS);
+  const checkCells = '<td class="print-check"></td>'.repeat(CHECK_COLUMNS);
+  const checkFooter = `<tr class="print-sign-row"><td colspan="3" class="print-sign-label">Initials</td>${checkCells}</tr>`;
+  const finalSignature = '<section class="print-final-signature"><h2>Date, Name, Surname, Signature</h2></section>';
   async function printInventory() {
     const inventory = state.inventory.filter((item) => item.isSpare !== true);
     if (!inventory.length) {
@@ -1327,12 +1334,12 @@
       els.printArea.innerHTML = `<nav class="print-preview-actions" aria-label="Print preview"><p>Print preview · close the print dialog to open a QR link.</p><div><button id="print-again" class="button button-quiet" type="button">Print again</button><button id="close-print-preview" class="button button-primary" type="button">Back to inventory</button></div></nav><header class="print-header"><h1>Set ${escapeHtml(printState.setId || 'no number')}${printState.setName ? ` — ${escapeHtml(printState.setName)}` : ''}</h1><p>${printState.inventory.length} part entries · ${totalQuantity(printState.inventory)} parts · printed ${new Date().toLocaleDateString('en-GB')}</p></header>${groups.map((bag) => {
         const items = printState.inventory.filter((item) => (item.bagId || '') === bag.id);
         const bagQrPage = '';
-        return `<section class="print-bag"><h2>${escapeHtml(bag.name)} · ${totalQuantity(items)} parts</h2><table class="print-table"><thead><tr><th>Part</th><th>ID</th><th class="print-quantity">Quantity</th></tr></thead><tbody>${items.map((item) => {
+        return `<section class="print-bag"><h2>${escapeHtml(bag.name)} · ${totalQuantity(items)} parts</h2><table class="print-table"><thead><tr><th>Part</th><th>ID</th><th class="print-quantity">Quantity</th>${checkHead}</tr></thead><tbody>${items.map((item) => {
           const imageCandidates = partImageCandidates(item);
           const image = imageCandidates[0] || '';
-          return `<tr><td><div class="print-part">${image ? `<img src="${escapeHtml(image)}" ${imageCandidatesAttribute(imageCandidates)} alt="">` : '<span class="print-no-image">▱</span>'}${isFallbackPartName(item) ? '' : `<span class="print-name">${escapeHtml(item.name)}</span>`}</div></td><td class="print-id">${escapeHtml(partIdLabel(item.id))}${item.color ? `<small>${escapeHtml(item.color)}</small>` : ''}</td><td class="print-quantity">× ${item.quantity}</td></tr>`;
-        }).join('')}</tbody><tfoot><tr><td colspan="3" class="print-page-context">Set ${escapeHtml(printState.setId || 'no number')}${printState.setName ? ` — ${escapeHtml(printState.setName)}` : ''} · ${escapeHtml(bag.name)}</td></tr></tfoot></table>${bagQrPage}</section>`;
-      }).join('')}${qrPages}`;
+          return `<tr><td><div class="print-part">${image ? `<img src="${escapeHtml(image)}" ${imageCandidatesAttribute(imageCandidates)} alt="">` : '<span class="print-no-image">▱</span>'}${isFallbackPartName(item) ? '' : `<span class="print-name">${escapeHtml(item.name)}</span>`}</div></td><td class="print-id">${escapeHtml(partIdLabel(item.id))}${item.color ? `<small>${escapeHtml(item.color)}</small>` : ''}</td><td class="print-quantity">× ${item.quantity}</td>${checkCells}</tr>`;
+        }).join('')}</tbody><tfoot>${checkFooter}<tr><td colspan="${3 + CHECK_COLUMNS}" class="print-page-context">Set ${escapeHtml(printState.setId || 'no number')}${printState.setName ? ` — ${escapeHtml(printState.setName)}` : ''} · ${escapeHtml(bag.name)}</td></tr></tfoot></table>${bagQrPage}</section>`;
+      }).join('')}${finalSignature}${qrPages}`;
       $('print-again').addEventListener('click', () => window.print());
       $('close-print-preview').addEventListener('click', () => {
         history.back();
@@ -1393,11 +1400,24 @@
   }
   async function shareMissingParts() {
     const missing = getMissingParts();
-    if (!missing.length) { toast('There are no confirmed missing parts to share.'); return; }
-    const title = `Missing parts — Set ${state.setId || 'unnumbered set'}${state.setName ? ` — ${state.setName}` : ''}`;
-    const text = missingListText(missing);
+    const inventory = getProgressInventory();
+    if (!inventory.length) { toast('There is no inventory to share.'); return; }
+    const setLabel = `Set ${state.setId || 'unnumbered set'}${state.setName ? ` — ${state.setName}` : ''}`;
+    const remaining = BrickReading.getRemainingQuantity(inventory);
+    const unfinished = !BrickReading.isInventoryChecked(inventory);
+    const warning = unfinished ? `⚠ Warning: inventory not finished — ${remaining} piece${remaining === 1 ? '' : 's'} still left to count.` : '';
+    const done = !missing.length;
+    const title = unfinished ? `Inventory NOT finished — ${setLabel}` : done ? `Inventory done — ${setLabel}` : `Missing parts — ${setLabel}`;
+    const body = done ? `${unfinished ? 'Inventory status' : 'Inventory done'} — ${setLabel}\n${unfinished ? 'No missing parts confirmed so far.' : 'All parts checked, none missing.'}` : missingListText(missing);
+    const text = warning ? `${warning}\n\n${body}` : body;
+    if (warning) toast(warning);
     try {
-      if (navigator.share) {
+      if (done) {
+        if (navigator.share) await navigator.share({ title, text });
+        else if (navigator.clipboard?.writeText) await navigator.clipboard.writeText(text);
+        else throw new Error('Sharing and clipboard access are unavailable in this browser.');
+        toast(`${unfinished ? 'Inventory status' : 'Inventory completion'} ${navigator.share ? 'shared' : 'copied to the clipboard'}.`);
+      } else if (navigator.share) {
         const { files, failed } = await missingPartImageFiles(missing);
         const shareData = { title, text };
         const photosAttached = files.length > 0 && Boolean(navigator.canShare?.({ files }));
