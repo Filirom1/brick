@@ -32,9 +32,9 @@
   <main class="app-shell">
     <section class="welcome-row">
       <div class="set-search">
-        <label for="set-number">Set number</label>
         <div class="set-search-control">
           <div class="search-control">
+            <label for="set-number">Set number</label>
             <input id="set-number" type="text" placeholder="e.g. 10297-1" autocomplete="off" spellcheck="false" role="combobox" aria-autocomplete="list" aria-controls="set-suggestions" aria-expanded="false" readonly>
             <button id="load-set" class="button button-primary editor-only" type="button"><span id="load-set-label">Load</span><span class="load-spinner" aria-hidden="true"></span><span data-load-arrow aria-hidden="true">→</span></button>
           </div>
@@ -42,11 +42,15 @@
         </div>
         <p class="helper" id="set-suggestion-hint" hidden></p>
       </div>
+      <div id="api-key-banner" class="api-key-banner" role="status" hidden>
+        <span>Part names and details look better with a Rebrickable API key.</span>
+        <button id="configure-api-key" class="button button-primary" type="button">Set API key</button>
+      </div>
     </section>
-    <p class="helper api-connection-hint" id="connection-hint">Optional: add a Rebrickable API key in Settings for part photos, names, and richer inventory details.</p>
-    <div id="api-key-banner" class="api-key-banner" role="status" hidden>
-      <span>Part names and details look better with a Rebrickable API key.</span>
-      <button id="configure-api-key" class="button button-primary" type="button">Set API key</button>
+    <p class="helper api-connection-hint" id="connection-hint" hidden></p>
+    <div id="qr-transfer-status" class="qr-transfer-status" role="status" aria-live="assertive" hidden>
+      <strong id="qr-transfer-status-title"></strong>
+      <span id="qr-transfer-status-detail"></span>
     </div>
 
     <section class="workspace" aria-live="polite">

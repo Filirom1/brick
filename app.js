@@ -28,7 +28,7 @@
     assignBag: $('assign-bag'), assign: $('assign-button'), clearSelection: $('clear-selection'), settingsButton: $('settings-button'),
     settingsDialog: $('settings-dialog'), settingsForm: $('settings-form'), provider: $('api-provider'), apiKey: $('api-key'), apiUrl: $('api-url'),
     customToken: $('custom-token'), rebrickableFields: $('rebrickable-fields'), customFields: $('custom-fields'), exportButton: $('export-button'),
-    importButton: $('import-button'), importFile: $('import-file'), importQrButton: $('import-qr-button'), qrDialog: $('qr-import-dialog'), qrVideo: $('qr-video'), qrStatus: $('qr-scan-status'), qrImage: $('qr-image-file'), printButton: $('print-button'), printArea: $('print-area'), toast: $('toast'),
+    importButton: $('import-button'), importFile: $('import-file'), importQrButton: $('import-qr-button'), qrDialog: $('qr-import-dialog'), qrVideo: $('qr-video'), qrStatus: $('qr-scan-status'), qrTransferStatus: $('qr-transfer-status'), qrTransferStatusTitle: $('qr-transfer-status-title'), qrTransferStatusDetail: $('qr-transfer-status-detail'), qrImage: $('qr-image-file'), printButton: $('print-button'), printArea: $('print-area'), toast: $('toast'),
   };
   let state = { setId: '', setName: '', inventory: [], bags: [], activeBag: 'all' };
   let mode = new URLSearchParams(window.location.search).get('mode') === 'edit' ? 'edit' : 'read';
@@ -465,9 +465,9 @@
     els.partsHeading.textContent = state.setId ? (state.setName || `Set ${state.setId}`) : 'Parts';
     const bagSymbols = ['▱', '◇', '△', '○', '☆', '⬡', '◈', '▤', '▣', '⬟'];
     const navItems = [
-      { id: 'all', name: 'All parts', symbol: '▦', count: totalQuantity(regularInventory) },
       { id: 'unassigned', name: 'Unsorted', symbol: '○', count: totalQuantity(regularInventory.filter((item) => !item.bagId)) },
       ...state.bags.map((bag, index) => ({ ...bag, symbol: bagSymbols[index % bagSymbols.length], count: totalQuantity(regularInventory.filter((item) => item.bagId === bag.id)) })),
+      { id: 'all', name: 'All parts', symbol: '▦', count: totalQuantity(regularInventory) },
       ...(!readMode && spareItems.length ? [{ id: SPARES_FILTER_ID, name: 'Spare parts', symbol: '✦', count: totalQuantity(spareItems) }] : []),
     ];
     els.bagList.innerHTML = navItems.map((bag) => `<div class="bag-row ${bag.id === SPARES_FILTER_ID ? 'spare-filter-row' : ''}"><button class="bag-item ${state.activeBag === bag.id ? 'active' : ''}" data-bag="${escapeHtml(bag.id)}" type="button"><span class="bag-symbol">${bag.symbol}</span><span class="bag-name" ${!readMode && state.bags.some((item) => item.id === bag.id) ? `contenteditable="plaintext-only" data-edit-bag="${escapeHtml(bag.id)}" aria-label="Rename bag" title="Click to rename"` : ''}>${escapeHtml(bag.name)}</span><span class="bag-count">${bag.count}</span></button>${!readMode && state.bags.some((item) => item.id === bag.id) ? `<button class="delete-bag" data-delete-bag="${escapeHtml(bag.id)}" title="Delete ${escapeHtml(bag.name)}" aria-label="Delete ${escapeHtml(bag.name)}">×</button>` : ''}</div>`).join('');
@@ -770,11 +770,7 @@
   }
   function connectionHintText() {
     if (storedInventoryNeedsRefresh) return 'Stored inventory ignored because its IDs are unverified. Reload the set or import Element ID Markdown.';
-    if (settings.provider === 'rebrickable') {
-      return settings.apiKey
-        ? ''
-        : 'Optional: add a Rebrickable API key in Settings for part photos, names, and richer inventory details.';
-    }
+    if (settings.provider === 'rebrickable') return '';
     return settings.apiUrl ? 'Custom API configured.' : 'Configure an API in Settings to load inventory details.';
   }
   async function enrichImportedParts(setId, importedItems) {
@@ -1003,10 +999,30 @@
       throw new Error('Print the QR from the hosted site so its link can be opened on another device.');
     }
     const url = new URL(location.href);
+    url.search = '';
     url.hash = '';
     return url.href;
   }
   function qrUrlPrefix() { return `${qrUrlBase()}#qr=`; }
+  async function waitForPrintImages() {
+    const waits = [...els.printArea.querySelectorAll('img')].map(async (image) => {
+      image.loading = 'eager';
+      while (!image.complete) {
+        await new Promise((resolve) => {
+          image.addEventListener('load', resolve, { once: true });
+          image.addEventListener('error', resolve, { once: true });
+        });
+      }
+      if (image.naturalWidth) await image.decode();
+    });
+    let timeout;
+    const loaded = await Promise.race([
+      Promise.allSettled(waits).then(() => true),
+      new Promise((resolve) => { timeout = setTimeout(() => resolve(false), 15000); }),
+    ]);
+    clearTimeout(timeout);
+    if (!loaded) toast('Some images are still loading; printing anyway.');
+  }
   async function printInventory() {
     const inventory = state.inventory.filter((item) => item.isSpare !== true);
     if (!inventory.length) {
@@ -1036,22 +1052,7 @@
       } catch (error) {
         if (error.code !== 'QR_TOO_LARGE') throw error;
         let lastError = error;
-        try {
-          const bagTransfer = await BrickQRTransfer.encodeBagTransfers(printState);
-          qrCodes = bagTransfer.parts.map((part) => {
-            const prefix = `${qrUrlBase()}#qrbag=${part.id}$${part.index}$${part.total}$`;
-            return {
-              ...makeQrSvg(prefix, part.payload),
-              ...part,
-              url: `${prefix}${part.payload}`,
-              mode: 'bag',
-            };
-          });
-        } catch (bagError) {
-          if (bagError.code !== 'QR_TOO_LARGE' && !/only one bag/.test(bagError.message)) throw bagError;
-          lastError = bagError.code === 'QR_TOO_LARGE' ? bagError : lastError;
-        }
-        for (const chunkLength of qrCodes ? [] : [4000, 3800, 3600, 3400, 3200, 2800, 2400, 2000, 1600]) {
+        for (const chunkLength of [4000, 3800, 3600, 3400, 3200, 2800, 2400, 2000, 1600]) {
           try {
             qrCodes = BrickQRTransfer.splitPayload(transfer.urlPayload, chunkLength).map((fragment) => {
               const prefix = `${qrUrlBase()}#qrpart=${fragment.id}$${fragment.index}$${fragment.total}$`;
@@ -1073,9 +1074,8 @@
         }
         if (!qrCodes) throw lastError;
       }
-      const bagQrCodes = new Map(qrCodes.filter((qr) => qr.mode === 'bag').map((qr) => [qr.bagId || '', qr]));
       const groups = [{ id: '', name: 'Unsorted' }, ...printState.bags]
-        .filter((bag) => printState.inventory.some((item) => (item.bagId || '') === bag.id) || bagQrCodes.has(bag.id));
+        .filter((bag) => printState.inventory.some((item) => (item.bagId || '') === bag.id));
       const renderQrPage = (qr) => {
         const title = qr.mode === 'bag' ? `Import ${escapeHtml(qr.bagName)} into Brick` : 'Import this set into Brick';
         const instructions = qr.mode === 'bag'
@@ -1090,12 +1090,12 @@
             : 'Open this set in Brick';
         const indexLabel = qr.mode === 'bag' ? `Bag ${qr.index}/${qr.total}` : `Part ${qr.index}/${qr.total}`;
         const sequence = qr.total > 1 ? ` · ${indexLabel}` : '';
-        return `<section class="print-qr-page ${qr.mode === 'bag' ? 'print-bag-qr-page' : ''}"><h1>${title}</h1><p>${instructions}</p><div class="print-qr-code" style="--qr-size:${qr.sizeMm}mm">${qr.svg}</div><p class="print-qr-link"><a href="${escapeHtml(qr.url)}" target="_blank" rel="noopener">${linkLabel}</a></p><p class="print-qr-meta">Set ${escapeHtml(printState.setId || 'no number')} · ${qr.entryCount} entries · ${qr.compressedBytes.toLocaleString('en-GB')} compressed bytes · QR ${qr.version} / ${qr.level} · ${qr.sizeMm} mm${sequence}</p></section>`;
+        return `<section class="print-qr-page"><h1>${title}</h1><p>${instructions}</p><div class="print-qr-code" style="--qr-size:${qr.sizeMm}mm">${qr.svg}</div><p class="print-qr-link"><a href="${escapeHtml(qr.url)}" target="_blank" rel="noopener">${linkLabel}</a></p><p class="print-qr-meta">Set ${escapeHtml(printState.setId || 'no number')} · ${qr.entryCount} entries · ${qr.compressedBytes.toLocaleString('en-GB')} compressed bytes · QR ${qr.version} / ${qr.level} · ${qr.sizeMm} mm${sequence}</p></section>`;
       };
-      const qrPages = qrCodes.filter((qr) => qr.mode !== 'bag').map(renderQrPage).join('');
+      const qrPages = qrCodes.map(renderQrPage).join('');
       els.printArea.innerHTML = `<nav class="print-preview-actions" aria-label="Print preview"><p>Print preview · close the print dialog to open a QR link.</p><div><button id="print-again" class="button button-quiet" type="button">Print again</button><button id="close-print-preview" class="button button-primary" type="button">Back to inventory</button></div></nav><header class="print-header"><h1>Set ${escapeHtml(printState.setId || 'no number')}${printState.setName ? ` — ${escapeHtml(printState.setName)}` : ''}</h1><p>${printState.inventory.length} part entries · ${totalQuantity(printState.inventory)} parts · printed ${new Date().toLocaleDateString('en-GB')}</p></header>${groups.map((bag) => {
         const items = printState.inventory.filter((item) => (item.bagId || '') === bag.id);
-        const bagQrPage = bagQrCodes.has(bag.id) ? renderQrPage(bagQrCodes.get(bag.id)) : '';
+        const bagQrPage = '';
         return `<section class="print-bag"><h2>${escapeHtml(bag.name)} · ${totalQuantity(items)} parts</h2><table class="print-table"><thead><tr><th>Part</th><th>ID</th><th class="print-quantity">Quantity</th></tr></thead><tbody>${items.map((item) => {
           const imageCandidates = partImageCandidates(item);
           const image = imageCandidates[0] || '';
@@ -1104,9 +1104,15 @@
       }).join('')}${qrPages}`;
       $('print-again').addEventListener('click', () => window.print());
       $('close-print-preview').addEventListener('click', () => {
-        document.body.classList.remove('print-preview');
-        els.printArea.replaceChildren();
+        history.back();
       });
+      toast('Preparing images for printing…');
+      await waitForPrintImages();
+      const printUrl = new URL(window.location.href);
+      if (printUrl.searchParams.get('mode') !== 'print') {
+        printUrl.searchParams.set('mode', 'print');
+        history.pushState({ mode: 'print' }, '', printUrl);
+      }
       document.body.classList.add('print-preview');
       window.print();
     } catch (error) {
@@ -1191,7 +1197,7 @@
     const received = transfer.parts.filter(Boolean).length;
     if (received < transfer.total) {
       localStorage.setItem(storageKey, JSON.stringify(transfer));
-      return { received, total: transfer.total, payload: '' };
+      return { received, total: transfer.total, nextIndex: transfer.parts.findIndex((payload) => !payload) + 1, payload: '' };
     }
     const parts = transfer.parts.map((payload, index) => ({
       id: transfer.id,
@@ -1215,7 +1221,15 @@
     transfer.parts[part.index - 1] = part.payload;
     localStorage.setItem(storageKey, JSON.stringify(transfer));
     const received = transfer.parts.filter(Boolean).length;
-    if (received < transfer.total) return { received, total: transfer.total, parts: null, storageKey };
+    if (received < transfer.total) {
+      return {
+        received,
+        total: transfer.total,
+        nextIndex: transfer.parts.findIndex((payload) => !payload) + 1,
+        parts: null,
+        storageKey,
+      };
+    }
     return {
       received,
       total: transfer.total,
@@ -1223,14 +1237,32 @@
       parts: transfer.parts.map((payload, index) => ({ id: transfer.id, index: index + 1, total: transfer.total, payload })),
     };
   }
+  function showQrTransferProgress(received, label = 'QR') {
+    const title = `Waiting for ${label} part ${received.nextIndex} of ${received.total}`;
+    const detail = `${received.received} of ${received.total} QR parts received. Scan or open part ${received.nextIndex} next.`;
+    els.qrTransferStatusTitle.textContent = title;
+    els.qrTransferStatusDetail.textContent = detail;
+    els.qrTransferStatus.hidden = false;
+    if (els.qrDialog.open) {
+      els.qrStatus.textContent = `${title}. ${detail}`;
+      els.qrStatus.classList.add('is-waiting');
+    } else {
+      els.qrTransferStatus.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
+    }
+  }
+  function clearQrTransferProgress() {
+    els.qrTransferStatus.hidden = true;
+    els.qrTransferStatusTitle.textContent = '';
+    els.qrTransferStatusDetail.textContent = '';
+    els.qrStatus.classList.remove('is-waiting');
+  }
   async function importQrPayload(text, confirmOverwrite = false) {
     const bagPart = BrickQRTransfer.bagPartFromText(text);
     let imported, completedBagStorageKey = '';
     if (bagPart) {
       const received = receiveQrBagPart(bagPart);
       if (!received.parts) {
-        const message = `Bag QR ${bagPart.index} of ${bagPart.total} received (${received.received}/${received.total}). Open the remaining bag QR links.`;
-        toast(message);
+        showQrTransferProgress(received, 'bag QR');
         return false;
       }
       try {
@@ -1245,14 +1277,14 @@
       if (fragment) {
         const received = receiveQrFragment(fragment);
         if (!received.payload) {
-          const message = `QR part ${fragment.index} of ${fragment.total} received (${received.received}/${received.total}). Open the remaining QR links.`;
-          toast(message);
+          showQrTransferProgress(received);
           return false;
         }
         text = `BRICKQR7:${received.payload}`;
       }
       imported = await BrickQRTransfer.decode(text);
     }
+    clearQrTransferProgress();
     if (confirmOverwrite && state.inventory.length) {
       const setLabel = imported.setId ? `Set ${imported.setId}` : 'This inventory';
       if (!confirm(`Import ${setLabel} and replace the current set, bags, and assignments?`)) {
@@ -1269,7 +1301,6 @@
     selected.clear(); lastSelectedKey = null; resetFacets();
     els.setNumber.value = state.setId;
     persist(); render();
-    setConnectionHint(`${state.inventory.length} part entries imported from QR.`);
     if (state.setId && hasConfiguredInventorySource()) {
       try {
         const enriched = await enrichImportedParts(state.setId, state.inventory);
@@ -1336,6 +1367,8 @@
   async function openQrScanner() {
     lastScannedQr = '';
     lastQrScanAt = 0;
+    els.qrStatus.classList.remove('is-waiting');
+    els.qrStatus.textContent = 'Starting camera…';
     const session = ++qrScanSession;
     els.qrDialog.showModal();
     nativeQrDetector = null;
@@ -1389,6 +1422,28 @@
       bitmap?.close();
       els.qrImage.value = '';
     }
+  }
+  function importQrFromLocation() {
+    const hash = location.hash;
+    const incomingQrPayload = BrickQRTransfer.urlPayloadFromHash(hash);
+    const incomingQrBagPart = BrickQRTransfer.bagPartFromHash(hash);
+    const incomingQrFragment = BrickQRTransfer.fragmentFromHash(hash);
+    if (!incomingQrPayload && !incomingQrBagPart && !incomingQrFragment) return;
+    let payload, errorLabel;
+    if (incomingQrPayload) {
+      payload = `BRICKQR7:${incomingQrPayload}`;
+      errorLabel = 'QR link';
+    } else if (incomingQrBagPart) {
+      payload = `#qrbag=${incomingQrBagPart.id}$${incomingQrBagPart.index}$${incomingQrBagPart.total}$${incomingQrBagPart.payload}`;
+      errorLabel = 'Bag QR';
+    } else {
+      payload = `#qrpart=${incomingQrFragment.id}$${incomingQrFragment.index}$${incomingQrFragment.total}$${incomingQrFragment.payload}`;
+      errorLabel = 'QR part';
+    }
+    history.replaceState(null, '', `${location.pathname}${location.search}`);
+    importQrPayload(payload, true).catch((error) => {
+      toast(`${errorLabel} could not be imported: ${error.message || 'invalid transfer.'}`);
+    });
   }
   function syncSettingsForm() {
     els.provider.value = settings.provider; els.apiKey.value = settings.apiKey; els.apiUrl.value = settings.apiUrl; els.customToken.value = settings.customToken;
@@ -1460,7 +1515,11 @@
     render();
   });
   window.addEventListener('popstate', () => {
-    const nextMode = new URLSearchParams(window.location.search).get('mode') === 'edit' ? 'edit' : 'read';
+    const urlMode = new URLSearchParams(window.location.search).get('mode');
+    const printPreview = urlMode === 'print';
+    document.body.classList.toggle('print-preview', printPreview);
+    if (printPreview) return;
+    const nextMode = urlMode === 'edit' ? 'edit' : 'read';
     if (nextMode === mode) return;
     mode = nextMode;
     state.activeBag = defaultBagForMode();
@@ -1881,25 +1940,8 @@
   renderSetSuggestions();
   setConnectionHint(connectionHintText());
   render();
-  const incomingQrPayload = BrickQRTransfer.urlPayloadFromHash(location.hash);
-  const incomingQrBagPart = BrickQRTransfer.bagPartFromHash(location.hash);
-  const incomingQrFragment = BrickQRTransfer.fragmentFromHash(location.hash);
-  if (incomingQrPayload) {
-    history.replaceState(null, '', `${location.pathname}${location.search}`);
-    importQrPayload(`BRICKQR7:${incomingQrPayload}`, true).catch((error) => {
-      toast(`QR link could not be imported: ${error.message || 'invalid transfer.'}`);
-    });
-  } else if (incomingQrBagPart) {
-    history.replaceState(null, '', `${location.pathname}${location.search}`);
-    importQrPayload(`#qrbag=${incomingQrBagPart.id}$${incomingQrBagPart.index}$${incomingQrBagPart.total}$${incomingQrBagPart.payload}`, true).catch((error) => {
-      toast(`Bag QR could not be imported: ${error.message || 'invalid transfer.'}`);
-    });
-  } else if (incomingQrFragment) {
-    history.replaceState(null, '', `${location.pathname}${location.search}`);
-    importQrPayload(`#qrpart=${incomingQrFragment.id}$${incomingQrFragment.index}$${incomingQrFragment.total}$${incomingQrFragment.payload}`, true).catch((error) => {
-      toast(`QR part could not be imported: ${error.message || 'invalid transfer.'}`);
-    });
-  }
+  window.addEventListener('hashchange', importQrFromLocation);
+  importQrFromLocation();
   if ('serviceWorker' in navigator && location.protocol !== 'file:') {
     navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' })
       .then((registration) => registration.update())
