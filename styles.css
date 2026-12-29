@@ -298,3 +298,4 @@ body.print-preview .print-qr-page .print-qr-link a{border-color:var(--accent-hov
 .share-icon{width:16px;height:16px;margin-right:6px;vertical-align:-3px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
 .reading-summary.complete{color:#2e6138;font-weight:700}
 .reading-summary.missing{color:#9e2b23;font-weight:700}
+.sort-controls select{flex:1;min-width:0}

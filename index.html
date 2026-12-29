@@ -76,7 +76,7 @@
                 <option value="id">Element ID</option>
                 <option value="quantity">Piece count</option>
                 <option value="color" selected>Color</option>
-                <option value="size" title="Estimated from dimensions in the part name">Estimated size</option>
+                <option value="size" title="Uses the Part Finder size bands">Estimated size</option>
               </select>
               <select id="sort-secondary" aria-label="Secondary sort criterion">
                 <option value="">Then by…</option>
@@ -85,7 +85,16 @@
                 <option value="id">Element ID</option>
                 <option value="quantity" selected>Piece count</option>
                 <option value="color">Color</option>
-                <option value="size">Estimated size</option>
+                <option value="size" title="Uses the Part Finder size bands">Estimated size</option>
+              </select>
+              <select id="sort-tertiary" aria-label="Third sort criterion">
+                <option value="">Then by…</option>
+                <option value="name">Name</option>
+                <option value="design">Design ID</option>
+                <option value="id">Element ID</option>
+                <option value="quantity">Piece count</option>
+                <option value="color">Color</option>
+                <option value="size" selected title="Uses the Part Finder size bands">Estimated size</option>
               </select>
               <button id="sort-direction" class="sort-direction" type="button" aria-label="Reverse sort order (currently ascending)" title="Ascending order">↑</button>
             </div>

@@ -12,7 +12,7 @@
   const $ = (id) => document.getElementById(id);
   const els = {
     setNumber: $('set-number'), loadSet: $('load-set'), loadSetLabel: $('load-set-label'), setSuggestions: $('set-suggestions'), setDetails: $('set-details'), setName: $('set-name'), setInstructions: $('set-instructions'), connectionHint: $('connection-hint'), apiKeyBanner: $('api-key-banner'), configureApiKey: $('configure-api-key'), suggestionHint: $('set-suggestion-hint'), bagSetLabel: $('bag-set-label'), bagList: $('bag-list'),
-    addBag: $('add-bag'), partsHeading: $('parts-heading'), partsCount: $('parts-count'), filter: $('filter-input'), sort: $('sort-select'), sortSecondary: $('sort-secondary'), sortDirection: $('sort-direction'),
+    addBag: $('add-bag'), partsHeading: $('parts-heading'), partsCount: $('parts-count'), filter: $('filter-input'), sort: $('sort-select'), sortSecondary: $('sort-secondary'), sortTertiary: $('sort-tertiary'), sortDirection: $('sort-direction'),
     partsZoom: $('parts-zoom'), partsZoomValue: $('parts-zoom-value'), zoomToggle: $('zoom-toggle'), zoomOut: $('zoom-out'), zoomIn: $('zoom-in'),
     grid: $('parts-grid'), empty: $('empty-state'), emptyTitle: $('empty-state-title'), emptyText: $('empty-state-text'), emptyClearFilters: $('empty-clear-filters'), loading: $('loading-state'), selectionBar: $('selection-bar'), selectionCount: $('selection-count'), addPartButton: $('add-part-button'), addPartDialog: $('add-part-dialog'), addPartForm: $('add-part-form'), addPartId: $('add-part-id'), addPartQuantity: $('add-part-quantity'), addPartPreviewImage: $('add-part-preview-image'), addPartPreviewPlaceholder: $('add-part-preview-placeholder'), addPartError: $('add-part-error'), addPartSubmit: $('add-part-submit'), addPartSubmitLabel: $('add-part-submit-label'), cancelAddPart: $('cancel-add-part'), cancelAddPartAction: $('cancel-add-part-action'), updateSelected: $('update-selected'), updateSelectedDialog: $('update-selected-dialog'), updateSelectedForm: $('update-selected-form'), updateSelectedFields: $('update-selected-fields'), cancelUpdateSelected: $('cancel-update-selected'), cancelUpdateSelectedAction: $('cancel-update-selected-action'), removeSelected: $('remove-selected'),
     modeToggle: $('mode-toggle'), modeSwitch: $('mode-switch'), missingSummary: $('missing-summary'), shareMissing: $('share-missing-button'),
@@ -85,6 +85,7 @@
     if (savedSort && typeof savedSort === 'object') {
       if ([...els.sort.options].some((option) => option.value === savedSort.primary)) els.sort.value = savedSort.primary;
       if ([...els.sortSecondary.options].some((option) => option.value === savedSort.secondary)) els.sortSecondary.value = savedSort.secondary;
+      if ([...els.sortTertiary.options].some((option) => option.value === savedSort.tertiary)) els.sortTertiary.value = savedSort.tertiary;
       if (savedSort.direction === 'asc' || savedSort.direction === 'desc') sortDirection = savedSort.direction;
     }
   } catch { /* Start fresh if saved data is invalid. */ }
@@ -118,6 +119,7 @@
     localStorage.setItem(SORT_PREFERENCES_STORAGE_KEY, JSON.stringify({
       primary: els.sort.value,
       secondary: els.sortSecondary.value,
+      tertiary: els.sortTertiary.value,
       direction: sortDirection,
     }));
   }
@@ -258,11 +260,6 @@
     if (name) return /\b(?:white|blanc)\b/.test(name);
     return String(item.colorRgb || '').replace(/^#/, '').toLocaleLowerCase('en') === 'ffffff'
       || String(item.colorId || '') === '1';
-  }
-  function estimatePartSize(name) {
-    const dimensions = BrickPartFinder.parseDimensions(name);
-    if (!dimensions) return null;
-    return { label: dimensions.join(' × '), volume: dimensions.reduce((product, value) => product * value, 1), longest: Math.max(...dimensions) };
   }
   function renderFinderColors(inventory) {
     const colors = new Map();
@@ -751,9 +748,14 @@
         ? `${exactCount} exact match${exactCount === 1 ? '' : 'es'} · ${similarCount} similar piece${similarCount === 1 ? '' : 's'}`
         : 'No exact or similar pieces match. Try changing the dimensions or color.';
     const direction = sortDirection === 'asc' ? 1 : -1;
-    for (const option of els.sortSecondary.options) option.disabled = Boolean(option.value && option.value === els.sort.value);
-    if (els.sortSecondary.value === els.sort.value) els.sortSecondary.value = '';
-    const criteria = [els.sort.value, els.sortSecondary.value].filter(Boolean);
+    const partSizeOrder = ['micro', 'tiny', 'small', 'medium', 'large', 'big', 'huge'];
+    const sortControls = [els.sort, els.sortSecondary, els.sortTertiary];
+    for (const [index, control] of sortControls.entries()) {
+      const previousValues = sortControls.slice(0, index).map((previous) => previous.value).filter(Boolean);
+      for (const option of control.options) option.disabled = Boolean(option.value && previousValues.includes(option.value));
+      if (previousValues.includes(control.value)) control.value = '';
+    }
+    const criteria = sortControls.map((control) => control.value).filter(Boolean);
     const colorThenQuantity = criteria[0] === 'color' && criteria[1] === 'quantity';
     items.sort((a, b) => {
       if (finderActive) {
@@ -765,11 +767,11 @@
       for (const [index, criterion] of criteria.entries()) {
         let comparison = 0;
         if (criterion === 'size') {
-          const sizeA = estimatePartSize(a.name), sizeB = estimatePartSize(b.name);
+          const sizeA = BrickPartFinder.sizeBand(a.name), sizeB = BrickPartFinder.sizeBand(b.name);
           if (!sizeA && sizeB) return 1;
           if (sizeA && !sizeB) return -1;
           if (!sizeA && !sizeB) continue;
-          comparison = sizeA.volume - sizeB.volume || sizeA.longest - sizeB.longest;
+          comparison = partSizeOrder.indexOf(sizeA) - partSizeOrder.indexOf(sizeB);
         } else if (criterion === 'quantity') comparison = a.quantity - b.quantity;
         else if (criterion === 'design') comparison = String(a.designId || a.id).localeCompare(String(b.designId || b.id), 'en', { numeric: true });
         else if (criterion === 'id') comparison = a.id.localeCompare(b.id, 'en', { numeric: true });
@@ -2060,6 +2062,7 @@
   };
   els.sort.addEventListener('change', updateSortPreferences);
   els.sortSecondary.addEventListener('change', updateSortPreferences);
+  els.sortTertiary.addEventListener('change', updateSortPreferences);
   const finderDimensions = [
     { key: 'width', input: els.finderWidth, slider: els.finderWidthSlider, units: 'studs', max: 99 },
     { key: 'length', input: els.finderLength, slider: els.finderLengthSlider, units: 'studs', max: 99 },
