@@ -494,7 +494,7 @@
     const checked = item.countChecked === true;
     const confirmCount = `<button class="count-validate${checked ? ' validated' : ''}" type="button" data-count-action="validate" data-count-key="${escapeHtml(item.key)}" aria-label="${checked ? 'Count validated' : 'Validate count'} for ${escapeHtml(item.name)}: ${missing} missing" title="${checked ? 'Count validated' : 'Validate counted quantity'}" ${checked ? 'disabled' : ''}><span aria-hidden="true">✓</span></button>`;
     const countStatus = checked ? (missing ? ' count-validated count-missing' : ' count-validated count-complete') : '';
-    return `<article class="part-card reading-card${countStatus}">
+    return `<article class="part-card reading-card${countStatus}" data-part-key="${escapeHtml(item.key)}">
       <div class="part-image">${image ? `<img src="${escapeHtml(image)}" ${imageCandidatesAttribute(imageCandidates)} alt="${escapeHtml(item.name)}" loading="lazy"><span class="image-fallback" hidden>▱</span>` : '<span class="image-fallback">▱</span>'}</div>
       <div class="part-details">${isFallbackPartName(item) ? '' : `<p class="part-name">${finderBadge(match)}${escapeHtml(item.name)}</p>`}<div class="part-meta"><span class="part-id">${escapeHtml(partIdLabel(item.id))}</span><span class="part-qty">× ${item.quantity}</span></div>${item.color ? `<div class="part-color">${escapeHtml(item.color)}</div>` : ''}${renderPartLinks(item)}</div>
       <div class="read-counter"><div class="count-stepper">
@@ -1105,7 +1105,8 @@
     const target = els.assignBag.value;
     if (!target) { toast('Choose a destination bag.'); return; }
     for (const item of state.inventory) if (selected.has(item.key)) item.bagId = target === '__unassigned__' ? '' : target;
-    const count = selected.size; selected.clear(); lastSelectedKey = null; resetFacets(); persist(); render(); toast(`Moved ${count} part ${count === 1 ? 'entry' : 'entries'}.`);
+    const count = selected.size;
+    selected.clear(); lastSelectedKey = null; resetFacets(); persist(); render(); toast(`Moved ${count} part ${count === 1 ? 'entry' : 'entries'}.`);
   }
   function updateSelectionControls() {
     const inputs = els.grid.querySelectorAll('[data-select]');
@@ -1117,11 +1118,12 @@
       }
     }
     els.selectAll.hidden = mode === 'read' || inputs.length === 0;
-    els.selectAll.textContent = allVisibleSelected ? 'Select none' : 'Select all';
+    els.selectAll.title = allVisibleSelected ? 'Select none' : 'Select all';
     els.selectAll.setAttribute('aria-label', allVisibleSelected ? 'Select no visible parts' : 'Select all visible parts');
     const hasSelection = selected.size > 0;
     const selectedPieceCount = state.inventory.reduce((count, item) => count + (selected.has(item.key) ? item.quantity : 0), 0);
     els.selectionCount.textContent = selectedPieceCount;
+    els.selectionBar.classList.toggle('has-selection', hasSelection);
     els.updateSelected.disabled = mode === 'read' || !hasSelection;
     els.removeSelected.disabled = mode === 'read' || !hasSelection;
     els.clearSelection.disabled = !hasSelection;
@@ -1152,6 +1154,17 @@
     for (const input of affected) updateSelectedCard(input);
     lastSelectedKey = key;
     updateSelectionControls();
+  }
+  function enterEditWithSelectedPart(key) {
+    if (mode !== 'read') return;
+    mode = 'edit';
+    selected.clear();
+    selected.add(key);
+    lastSelectedKey = key;
+    const url = new URL(window.location.href);
+    url.searchParams.set('mode', 'edit');
+    history.pushState({ mode }, '', url);
+    render();
   }
   function deleteBag(id) {
     const bag = state.bags.find((item) => item.id === id);
@@ -1803,7 +1816,6 @@
   els.removeSelected.addEventListener('click', removeSelectedParts);
   els.modeToggle.addEventListener('change', () => {
     mode = mode === 'read' ? 'edit' : 'read';
-    state.activeBag = defaultBagForMode();
     selected.clear();
     lastSelectedKey = null;
     const url = new URL(window.location.href);
@@ -1820,7 +1832,6 @@
     const nextMode = urlMode === 'edit' ? 'edit' : 'read';
     if (nextMode === mode) return;
     mode = nextMode;
-    state.activeBag = defaultBagForMode();
     selected.clear();
     lastSelectedKey = null;
     render();
@@ -1968,7 +1979,8 @@
   els.grid.addEventListener('dragstart', (event) => {
     if (mode !== 'edit') return;
     const card = event.target.closest('.part-card'); if (!card || !event.dataTransfer) return;
-    const key = card.querySelector('[data-select]').dataset.select;
+    const key = card.querySelector('[data-select]')?.dataset.select || card.dataset.partKey;
+    if (!key) return;
     const keys = selected.has(key) ? [...selected] : [key];
     event.dataTransfer.effectAllowed = 'move';
     event.dataTransfer.setData('text/plain', JSON.stringify(keys));
@@ -1995,9 +2007,13 @@
     lastSelectedKey = null; persist(); render(); toast(`Moved ${moved} part entr${moved === 1 ? 'y' : 'ies'}.`);
   });
   els.grid.addEventListener('pointerdown', (event) => {
-    if (mode !== 'edit' || event.pointerType !== 'touch' || !event.isPrimary) return;
+    if (event.pointerType !== 'touch' || !event.isPrimary) return;
     const card = event.target.closest('.part-card'); if (!card) return;
-    const key = card.querySelector('[data-select]').dataset.select;
+    const wasReadMode = mode === 'read';
+    if (wasReadMode && event.target.closest('[data-count-action], .part-link-details summary, .part-links a')) return;
+    if (!wasReadMode && event.target.closest('[data-select]')) return;
+    const key = card.querySelector('[data-select]')?.dataset.select || card.dataset.partKey;
+    if (!key) return;
     touchRangePointerId = event.pointerId;
     touchRangeOrigin = { x: event.clientX, y: event.clientY };
     touchRangeTimer = setTimeout(() => {
@@ -2005,7 +2021,8 @@
       suppressedTouchClickKey = key;
       clearTimeout(suppressedTouchClickTimer);
       suppressedTouchClickTimer = setTimeout(() => { suppressedTouchClickKey = null; }, 1200);
-      togglePartSelection(key, true);
+      if (wasReadMode) enterEditWithSelectedPart(key);
+      else togglePartSelection(key, true);
     }, 550);
   });
   document.addEventListener('pointermove', (event) => {
@@ -2032,7 +2049,8 @@
     touchRangeOrigin = null;
   });
   els.grid.addEventListener('contextmenu', (event) => {
-    const key = event.target.closest('.part-card')?.querySelector('[data-select]')?.dataset.select;
+    const card = event.target.closest('.part-card');
+    const key = card?.querySelector('[data-select]')?.dataset.select || card?.dataset.partKey;
     if (key && key === suppressedTouchClickKey) event.preventDefault();
   });
   els.grid.addEventListener('click', (event) => {
@@ -2045,7 +2063,9 @@
       return;
     }
     if (event.target.closest('.part-link-details summary, .part-links a')) return;
-    const key = card.querySelector('[data-select]').dataset.select;
+    if (event.target.closest('[data-select]')) return;
+    const key = card.querySelector('[data-select]')?.dataset.select || card.dataset.partKey;
+    if (!key) return;
     if (suppressedTouchClickKey) {
       const suppress = key === suppressedTouchClickKey;
       clearTimeout(suppressedTouchClickTimer);
@@ -2054,6 +2074,34 @@
     }
     event.preventDefault();
     togglePartSelection(key, event.shiftKey);
+  });
+  els.grid.addEventListener('change', (event) => {
+    if (mode !== 'edit') return;
+    const input = event.target.closest('[data-select]');
+    if (!input) return;
+    if (input.checked) selected.add(input.dataset.select);
+    else selected.delete(input.dataset.select);
+    lastSelectedKey = input.dataset.select;
+    updateSelectedCard(input);
+    updateSelectionControls();
+  });
+  els.grid.addEventListener('dblclick', (event) => {
+    if (event.target.closest('.part-link-details summary, .part-links a')) return;
+    const card = event.target.closest('.part-card');
+    if (!card) return;
+    if (mode === 'read') {
+      if (event.target.closest('[data-count-action]')) return;
+      const key = card.dataset.partKey;
+      if (!key) return;
+      event.preventDefault();
+      enterEditWithSelectedPart(key);
+      return;
+    }
+    if (mode !== 'edit') return;
+    const key = card.querySelector('[data-select]')?.dataset.select;
+    if (!key) return;
+    event.preventDefault();
+    togglePartSelection(key, false);
   });
   els.filter.addEventListener('input', render);
   const updateSortPreferences = () => {

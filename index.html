@@ -117,20 +117,6 @@
             <button id="share-missing-button" class="button button-primary" type="button"><svg class="share-icon" viewBox="0 0 16 16" aria-hidden="true"><circle cx="12" cy="3" r="2"></circle><circle cx="4" cy="8" r="2"></circle><circle cx="12" cy="13" r="2"></circle><path d="m5.8 7 4.4-2.8m-4.4 5.6 4.4 2.8"></path></svg>Share missing list</button>
           </div>
         </div>
-        <div id="selection-bar" class="selection-bar editor-only" hidden>
-          <span><strong id="selection-count">0</strong> selected</span>
-          <select id="assign-bag" aria-label="Choose a bag"><option value="">Move to…</option></select>
-          <button id="assign-button" class="button button-dark" type="button">Assign</button>
-          <div class="selection-bar-choices">
-            <button id="select-all" class="text-button" type="button" hidden>Select all</button>
-            <button id="clear-selection" class="text-button" type="button" disabled>Clear selection</button>
-          </div>
-          <div class="selection-actions">
-            <button id="add-part-button" class="button button-quiet edit-action-button" type="button"><span class="action-icon" aria-hidden="true">+</span>Add</button>
-            <button id="update-selected" class="button button-quiet edit-action-button" type="button" disabled><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 11.5V13h1.5L12.8 4.7l-1.5-1.5L3 11.5Z"></path><path d="m10.5 5.5 1.5 1.5M3 15h10"></path></svg>Update selected</button>
-            <button id="remove-selected" class="button button-quiet edit-action-button" type="button" disabled><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 4.5h11M6 4.5V3h4v1.5m2.5 0-.6 9h-5.8l-.6-9M6.5 7v4m3-4v4"></path></svg>Remove selected</button>
-          </div>
-        </div>
         <section class="part-finder" aria-label="Find parts by dimensions and color">
           <div class="part-finder-heading">
             <div><strong>Part finder</strong><span>Dimension limits adapt to the pieces in this set. Use +/− or enter a value; sliders give small sizes more precision. 0 means no dimension filter. Click the piece for colors.</span></div>
@@ -217,6 +203,20 @@
             <section class="facet-group" id="design-facet-group"><h3>Design ID</h3><div id="design-facets" class="facet-options"></div></section>
           </div>
         </section>
+        <div id="selection-bar" class="selection-bar editor-only" hidden>
+          <span><strong id="selection-count">0</strong><span class="selection-count-label"> selected</span></span>
+          <select id="assign-bag" aria-label="Choose a bag"><option value="">Move to…</option></select>
+          <button id="assign-button" class="button button-primary" type="button" aria-label="Assign selected parts" title="Assign selected parts"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 4.5h4l1.5 1.5H14v7H2z"></path><path d="M8 8v3m-1.5-1.5L8 11l1.5-1.5"></path></svg><span class="button-label">Assign</span></button>
+          <div class="selection-bar-choices">
+            <button id="select-all" class="button button-quiet edit-action-button" type="button" aria-label="Select all" title="Select all" hidden><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="2" width="12" height="12" rx="2"></rect><path d="m4.5 8 2.2 2.2 4.8-4.8"></path></svg><span class="button-label">Select all</span></button>
+            <button id="clear-selection" class="button button-quiet edit-action-button" type="button" aria-label="Clear selection" title="Clear selection" disabled><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 4 8 8m0-8-8 8"></path></svg><span class="button-label">Clear selection</span></button>
+          </div>
+          <div class="selection-actions">
+            <button id="add-part-button" class="button button-quiet edit-action-button" type="button" aria-label="Add part" title="Add part"><span class="action-icon" aria-hidden="true">+</span><span class="button-label">Add</span></button>
+            <button id="update-selected" class="button button-quiet edit-action-button" type="button" aria-label="Update selected parts" title="Update selected parts" disabled><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 11.5V13h1.5L12.8 4.7l-1.5-1.5L3 11.5Z"></path><path d="m10.5 5.5 1.5 1.5M3 15h10"></path></svg><span class="button-label">Update selected</span></button>
+            <button id="remove-selected" class="button button-quiet edit-action-button" type="button" aria-label="Remove selected parts" title="Remove selected parts" disabled><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 4.5h11M6 4.5V3h4v1.5m2.5 0-.6 9h-5.8l-.6-9M6.5 7v4m3-4v4"></path></svg><span class="button-label">Remove selected</span></button>
+          </div>
+        </div>
         <div id="parts-grid" class="parts-grid"></div>
         <div id="empty-state" class="empty-state">
           <div class="empty-illustration" aria-hidden="true"><span>▱</span><i>✦</i></div>
