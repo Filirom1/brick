@@ -1,4 +1,4 @@
-const CACHE = 'brick-shell-v174';
+const CACHE = 'brick-shell-v179';
 const SHELL = ['./', './index.html', './styles.css', './app.js', './qr-transfer.js', './markdown-transfer.js', './part-normalization.js', './part-finder.js', './reading-progress.js', './inventory-edits.js', './vendor/qrcode.js', './vendor/jsQR.min.js', './manifest.webmanifest', './icon.svg'];
 self.addEventListener('install', (event) => {
   event.waitUntil(caches.open(CACHE).then((cache) => cache.addAll(SHELL)).then(() => self.skipWaiting()));

@@ -55,7 +55,7 @@
   let completedBagIds = new Set();
   let bagCompletionInitialized = false;
   let facetsCollapsed = true;
-  let sortDirection = 'asc';
+  let sortDirection = 'desc';
   let toastTimer;
   let touchRangeTimer = null;
   let touchRangePointerId = null;
@@ -756,7 +756,6 @@
       if (previousValues.includes(control.value)) control.value = '';
     }
     const criteria = sortControls.map((control) => control.value).filter(Boolean);
-    const colorThenQuantity = criteria[0] === 'color' && criteria[1] === 'quantity';
     items.sort((a, b) => {
       if (finderActive) {
         const matchA = finderMatches.get(a), matchB = finderMatches.get(b);
@@ -764,7 +763,7 @@
         if (matchOrder) return matchOrder;
         if (matchA.score !== matchB.score) return matchA.score - matchB.score;
       }
-      for (const [index, criterion] of criteria.entries()) {
+      for (const criterion of criteria) {
         let comparison = 0;
         if (criterion === 'size') {
           const sizeA = BrickPartFinder.sizeBand(a.name), sizeB = BrickPartFinder.sizeBand(b.name);
@@ -781,8 +780,7 @@
           comparison = a.color.localeCompare(b.color, 'en');
         } else comparison = a.name.localeCompare(b.name, 'en');
         if (comparison) {
-          const criterionDirection = colorThenQuantity && index === 1 ? -direction : direction;
-          return comparison * criterionDirection;
+          return comparison * direction;
         }
       }
       return a.name.localeCompare(b.name, 'en');
