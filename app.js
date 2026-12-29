@@ -899,7 +899,7 @@
     let url, headers = {};
     if (settings.provider === 'rebrickable') {
       if (!settings.apiKey.trim()) throw new Error('Add your Rebrickable API key in Settings.');
-      url = `https://rebrickable.com/api/v3/lego/sets/${encodeURIComponent(setId)}/parts/?page_size=1000`;
+      url = `https://rebrickable.com/api/v3/lego/sets/${encodeURIComponent(setId)}/parts/?page_size=1000&inc_minifig_parts=1`;
       headers.Authorization = `key ${settings.apiKey.trim()}`;
     } else {
       if (!settings.apiUrl.trim()) throw new Error('Configure your custom API URL in Settings.');
