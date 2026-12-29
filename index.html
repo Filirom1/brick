@@ -82,6 +82,17 @@
               </select>
               <button id="sort-direction" class="sort-direction" type="button" aria-label="Reverse sort order (currently ascending)" title="Ascending order">↑</button>
             </div>
+            <div class="parts-zoom" role="group" aria-label="Parts grid zoom">
+              <button id="zoom-toggle" class="parts-zoom-toggle" type="button" aria-label="Choose parts zoom" aria-expanded="false" aria-controls="parts-zoom-controls" title="Choose parts zoom">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"></circle><path d="m15.5 15.5 5 5M10.5 7.5v6M7.5 10.5h6"></path></svg>
+              </button>
+              <div id="parts-zoom-controls" class="parts-zoom-controls">
+                <button id="zoom-out" type="button" aria-label="Zoom out" title="Zoom out">−</button>
+                <input id="parts-zoom" type="range" min="60" max="160" step="10" value="100" aria-label="Parts zoom">
+                <output id="parts-zoom-value" for="parts-zoom">100%</output>
+                <button id="zoom-in" type="button" aria-label="Zoom in" title="Zoom in">+</button>
+              </div>
+            </div>
           </div>
         </div>
         <div class="reading-actions">

@@ -3,11 +3,16 @@
   const ID_FORMAT = 'element-id-v1';
   const QR_FRAGMENT_STORAGE = 'brick-qr-fragment-';
   const SPARES_FILTER_ID = '__spares__';
+  const PARTS_ZOOM_STORAGE_KEY = 'brick-parts-zoom-v1';
+  const MIN_PARTS_ZOOM = 60;
+  const MAX_PARTS_ZOOM = 160;
+  const PARTS_ZOOM_STEP = 10;
   const defaultSettings = { provider: 'rebrickable', apiKey: '', apiUrl: '', customToken: '' };
   const $ = (id) => document.getElementById(id);
   const els = {
     setNumber: $('set-number'), loadSet: $('load-set'), loadSetLabel: $('load-set-label'), setSuggestions: $('set-suggestions'), connectionHint: $('connection-hint'), apiKeyBanner: $('api-key-banner'), configureApiKey: $('configure-api-key'), suggestionHint: $('set-suggestion-hint'), bagSetLabel: $('bag-set-label'), bagList: $('bag-list'),
     addBag: $('add-bag'), partsHeading: $('parts-heading'), partsCount: $('parts-count'), filter: $('filter-input'), sort: $('sort-select'), sortSecondary: $('sort-secondary'), sortDirection: $('sort-direction'),
+    partsZoom: $('parts-zoom'), partsZoomValue: $('parts-zoom-value'), zoomToggle: $('zoom-toggle'), zoomOut: $('zoom-out'), zoomIn: $('zoom-in'),
     grid: $('parts-grid'), empty: $('empty-state'), emptyTitle: $('empty-state-title'), emptyText: $('empty-state-text'), loading: $('loading-state'), selectionBar: $('selection-bar'), selectionCount: $('selection-count'),
     modeToggle: $('mode-toggle'), modeSwitch: $('mode-switch'), missingSummary: $('missing-summary'), printMissing: $('print-missing-button'), shareMissing: $('share-missing-button'),
     selectionHint: $('selection-hint'), selectAll: $('select-all'), facetPanel: $('facet-panel'), facetsContent: $('facets-content'), facetToggle: $('toggle-facets'), clearFacets: $('clear-facets'), colorFacets: $('color-facets'), sizeFacets: $('size-facets'), quantityFacets: $('quantity-facets'), designFacets: $('design-facets'),
@@ -27,6 +32,7 @@
   let state = { setId: '', setName: '', inventory: [], bags: [], activeBag: 'all' };
   let mode = 'read';
   const defaultBagForMode = () => mode === 'read' ? 'all' : 'unassigned';
+  let partsZoom = 100;
   let settings = { ...defaultSettings };
   let selectedOtherFacets = { color: new Set(), design: new Set() };
   let facetOtherValues = { color: new Set(), design: new Set() };
@@ -68,6 +74,8 @@
       storedInventoryNeedsRefresh = Boolean(saved.state?.inventory?.length);
     }
     settings = { ...defaultSettings, ...saved.settings };
+    const savedZoom = Number(localStorage.getItem(PARTS_ZOOM_STORAGE_KEY));
+    if (savedZoom >= MIN_PARTS_ZOOM && savedZoom <= MAX_PARTS_ZOOM) partsZoom = savedZoom;
   } catch { /* Start fresh if saved data is invalid. */ }
   state.activeBag = defaultBagForMode();
 
@@ -75,6 +83,28 @@
     localStorage.setItem(STORAGE_KEY, JSON.stringify({ idFormat: ID_FORMAT, state, settings }));
     $('save-status').textContent = 'Saved on this device';
   }
+  function setPartsZoom(value, save = false) {
+    const numericValue = Number(value);
+    const valueFromInput = Number.isFinite(numericValue) ? numericValue : 100;
+    partsZoom = Math.max(MIN_PARTS_ZOOM, Math.min(MAX_PARTS_ZOOM,
+      Math.round((valueFromInput - MIN_PARTS_ZOOM) / PARTS_ZOOM_STEP) * PARTS_ZOOM_STEP + MIN_PARTS_ZOOM));
+    const isMobile = window.innerWidth <= 600;
+    const isCompact = window.innerWidth <= 780;
+    const scale = partsZoom / 100;
+    const baseWidth = isMobile ? 120 : isCompact ? 145 : 180;
+    const baseImageHeight = isMobile ? 110 : isCompact ? 115 : 135;
+    document.documentElement.style.setProperty('--parts-card-min-width', `${Math.max(isMobile ? 80 : 90, baseWidth * scale)}px`);
+    document.documentElement.style.setProperty('--parts-image-height', `${Math.max(66, baseImageHeight * scale)}px`);
+    document.documentElement.style.setProperty('--parts-image-max-height', `${Math.max(54, 110 * scale)}px`);
+    els.partsZoom.value = String(partsZoom);
+    els.partsZoomValue.textContent = `${partsZoom}%`;
+    els.partsZoom.setAttribute('aria-valuetext', `${partsZoom}%`);
+    els.zoomOut.disabled = partsZoom <= MIN_PARTS_ZOOM;
+    els.zoomIn.disabled = partsZoom >= MAX_PARTS_ZOOM;
+    if (save) localStorage.setItem(PARTS_ZOOM_STORAGE_KEY, String(partsZoom));
+  }
+  setPartsZoom(partsZoom);
+  window.addEventListener('resize', () => setPartsZoom(partsZoom));
   function setConnectionHint(message) {
     els.connectionHint.textContent = message;
     els.connectionHint.hidden = !message;
@@ -352,19 +382,13 @@
     const counted = getCountedQuantity(item) ?? 0;
     const missing = item.quantity - counted;
     const checked = item.countChecked === true;
-    const touched = item.countTouched === true;
-    const status = checked
-      ? (missing ? `${missing} missing` : 'All present')
-      : (touched ? 'Count pending' : 'Not checked');
-    const confirmCount = !checked
-      ? `<button class="count-validate" type="button" data-count-action="validate" data-count-key="${escapeHtml(item.key)}" aria-label="Validate count for ${escapeHtml(item.name)}: ${missing} missing" title="Validate counted quantity"><span aria-hidden="true">✓</span></button>`
-      : '';
+    const confirmCount = `<button class="count-validate${checked ? ' validated' : ''}" type="button" data-count-action="validate" data-count-key="${escapeHtml(item.key)}" aria-label="${checked ? 'Count validated' : 'Validate count'} for ${escapeHtml(item.name)}: ${missing} missing" title="${checked ? 'Count validated' : 'Validate counted quantity'}" ${checked ? 'disabled' : ''}><span aria-hidden="true">✓</span></button>`;
     return `<article class="part-card reading-card">
       <div class="part-image">${image ? `<img src="${escapeHtml(image)}" ${imageCandidatesAttribute(imageCandidates)} alt="${escapeHtml(item.name)}" loading="lazy"><span class="image-fallback" hidden>▱</span>` : '<span class="image-fallback">▱</span>'}</div>
       <div class="part-details">${isFallbackPartName(item) ? '' : `<p class="part-name">${finderBadge(match)}${escapeHtml(item.name)}</p>`}<div class="part-meta"><span class="part-id">${escapeHtml(partIdLabel(item.id))}</span><span class="part-qty">× ${item.quantity}</span></div>${item.color ? `<div class="part-color">${escapeHtml(item.color)}</div>` : ''}${renderPartLinks(item)}</div>
-      <div class="read-counter"><span class="read-status ${missing ? 'missing' : ''}">${status}</span><div class="count-stepper">
+      <div class="read-counter"><div class="count-stepper">
         <button type="button" data-count-action="decrement" data-count-key="${escapeHtml(item.key)}" aria-label="Count one fewer ${escapeHtml(item.name)}" ${counted === 0 ? 'disabled' : ''}>−</button>
-        <span>${counted} <small>of ${item.quantity}</small></span>
+        <span class="count-progress ${missing ? 'missing' : 'complete'}">${counted}<small>/${item.quantity}</small></span>
         <button type="button" data-count-action="increment" data-count-key="${escapeHtml(item.key)}" aria-label="Count one more ${escapeHtml(item.name)}" ${counted >= item.quantity ? 'disabled' : ''}>+</button>
         ${confirmCount}
       </div></div>
@@ -1616,6 +1640,25 @@
     els.toggleFinder.setAttribute('aria-expanded', String(!finderCollapsed));
   });
   els.sortDirection.addEventListener('click', () => { sortDirection = sortDirection === 'asc' ? 'desc' : 'asc'; render(); });
+  els.partsZoom.addEventListener('input', () => setPartsZoom(els.partsZoom.value));
+  els.partsZoom.addEventListener('change', () => setPartsZoom(els.partsZoom.value, true));
+  els.zoomOut.addEventListener('click', () => setPartsZoom(partsZoom - PARTS_ZOOM_STEP, true));
+  els.zoomIn.addEventListener('click', () => setPartsZoom(partsZoom + PARTS_ZOOM_STEP, true));
+  const setZoomPickerOpen = (open) => {
+    els.partsZoom.closest('.parts-zoom').classList.toggle('is-open', open);
+    els.zoomToggle.setAttribute('aria-expanded', String(open));
+  };
+  els.zoomToggle.addEventListener('click', () => {
+    setZoomPickerOpen(els.zoomToggle.getAttribute('aria-expanded') !== 'true');
+  });
+  document.addEventListener('click', (event) => {
+    if (!els.partsZoom.closest('.parts-zoom').contains(event.target)) setZoomPickerOpen(false);
+  });
+  document.addEventListener('keydown', (event) => {
+    if (event.key !== 'Escape' || els.zoomToggle.getAttribute('aria-expanded') !== 'true') return;
+    setZoomPickerOpen(false);
+    els.zoomToggle.focus();
+  });
   els.assignBag.addEventListener('change', () => {
     if (els.assignBag.value !== '__create_bag__') return;
     els.assignBag.value = '';
