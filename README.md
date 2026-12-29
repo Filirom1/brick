@@ -31,6 +31,7 @@ Alternatively, configure a custom inventory endpoint. Its URL may contain `{set}
 
 - **Facets** filter by color, Design ID, and estimated part attributes. Design ID groups the same shape across colors and shows a representative image.
 - **Part finder** searches approximate dimensions and color, and can narrow results by name-derived shape and other features. Dimensions and feature labels are estimates parsed from part names.
+- **Add parts** offers automatic list scanning or manual Element ID entry. Scanning reads printed IDs and quantities from the live camera or a photo, highlights recognized quantities and IDs in color (green: already present, yellow: new, orange: low confidence), detects and corrects page rotation, and lets you zoom into a photo with the controls, Ctrl+scroll, or a two-finger pinch. Imported photos use PP-OCR in a browser worker and show only new Element IDs; IDs already in the inventory or one OCR edit away from an existing ID are ignored. Photo quantities are entered manually, and the photo overlay labels only new IDs. The review status reports model setup, orientation, OCR, and total timing. The model is downloaded on first use, while photos stay on the device. Live camera recognition still uses Tesseract.js.
 - Part cards include shopping searches for available IDs on LEGO, Brickset, BrickOwl, and BrickLink.
 - Inventory and settings are saved in this browser. Export Markdown regularly if you need a portable backup.
 
@@ -57,5 +58,7 @@ Run the test suite with Node.js:
 ```sh
 node --test tests/*.test.js
 ```
+
+`nix-shell` enters the development environment with Node.js 22, Python, and Chromium.
 
 Pushing to `main` deploys the static site to GitHub Pages through the workflow in `.github/workflows/pages.yml`.

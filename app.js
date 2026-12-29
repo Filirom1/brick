@@ -9,12 +9,13 @@
   const MAX_PARTS_ZOOM = 160;
   const PARTS_ZOOM_STEP = 10;
   const defaultSettings = { provider: 'rebrickable', apiKey: '', apiUrl: '', customToken: '' };
+  const OCR_MIN_CONFIDENCE = 60;
   const $ = (id) => document.getElementById(id);
   const els = {
     setNumber: $('set-number'), loadSet: $('load-set'), loadSetLabel: $('load-set-label'), setSuggestions: $('set-suggestions'), setDetails: $('set-details'), setName: $('set-name'), setInstructions: $('set-instructions'), connectionHint: $('connection-hint'), apiKeyBanner: $('api-key-banner'), configureApiKey: $('configure-api-key'), suggestionHint: $('set-suggestion-hint'), bagSetLabel: $('bag-set-label'), bagList: $('bag-list'),
     addBag: $('add-bag'), partsHeading: $('parts-heading'), partsCount: $('parts-count'), filter: $('filter-input'), sort: $('sort-select'), sortSecondary: $('sort-secondary'), sortTertiary: $('sort-tertiary'), sortDirection: $('sort-direction'),
     partsZoom: $('parts-zoom'), partsZoomValue: $('parts-zoom-value'), zoomToggle: $('zoom-toggle'), zoomOut: $('zoom-out'), zoomIn: $('zoom-in'),
-    grid: $('parts-grid'), empty: $('empty-state'), emptyTitle: $('empty-state-title'), emptyText: $('empty-state-text'), emptyClearFilters: $('empty-clear-filters'), loading: $('loading-state'), selectionBar: $('selection-bar'), selectionCount: $('selection-count'), addPartButton: $('add-part-button'), addPartDialog: $('add-part-dialog'), addPartForm: $('add-part-form'), addPartId: $('add-part-id'), addPartQuantity: $('add-part-quantity'), addPartPreviewImage: $('add-part-preview-image'), addPartPreviewPlaceholder: $('add-part-preview-placeholder'), addPartError: $('add-part-error'), addPartSubmit: $('add-part-submit'), addPartSubmitLabel: $('add-part-submit-label'), cancelAddPart: $('cancel-add-part'), cancelAddPartAction: $('cancel-add-part-action'), updateSelected: $('update-selected'), updateSelectedDialog: $('update-selected-dialog'), updateSelectedForm: $('update-selected-form'), updateSelectedFields: $('update-selected-fields'), cancelUpdateSelected: $('cancel-update-selected'), cancelUpdateSelectedAction: $('cancel-update-selected-action'), removeSelected: $('remove-selected'),
+    grid: $('parts-grid'), empty: $('empty-state'), emptyTitle: $('empty-state-title'), emptyText: $('empty-state-text'), emptyClearFilters: $('empty-clear-filters'), loading: $('loading-state'), selectionBar: $('selection-bar'), selectionCount: $('selection-count'), addPartButton: $('add-part-button'), addChoiceDialog: $('add-choice-dialog'), ocrDialog: $('ocr-dialog'), ocrImage: $('ocr-image-file'), ocrStatus: $('ocr-status'), ocrReviewList: $('ocr-review-list'), addOcrParts: $('add-ocr-parts'), closeOcrDialog: $('close-ocr-dialog'), cancelOcr: $('cancel-ocr'), addPartDialog: $('add-part-dialog'), addPartForm: $('add-part-form'), addPartId: $('add-part-id'), addPartQuantity: $('add-part-quantity'), addPartPreviewImage: $('add-part-preview-image'), addPartPreviewPlaceholder: $('add-part-preview-placeholder'), addPartError: $('add-part-error'), addPartSubmit: $('add-part-submit'), addPartSubmitLabel: $('add-part-submit-label'), cancelAddPart: $('cancel-add-part'), cancelAddPartAction: $('cancel-add-part-action'), updateSelected: $('update-selected'), updateSelectedDialog: $('update-selected-dialog'), updateSelectedForm: $('update-selected-form'), updateSelectedFields: $('update-selected-fields'), cancelUpdateSelected: $('cancel-update-selected'), cancelUpdateSelectedAction: $('cancel-update-selected-action'), removeSelected: $('remove-selected'),
     modeToggle: $('mode-toggle'), modeSwitch: $('mode-switch'), missingSummary: $('missing-summary'), shareMissing: $('share-missing-button'),
     selectAll: $('select-all'), facetPanel: $('facet-panel'), facetsContent: $('facets-content'), facetToggle: $('toggle-facets'), clearFacets: $('clear-facets'), colorFacets: $('color-facets'), sizeFacets: $('size-facets'), quantityFacets: $('quantity-facets'), designFacets: $('design-facets'),
     finderWidth: $('finder-width'), finderLength: $('finder-length'), finderHeight: $('finder-height'),
@@ -52,9 +53,46 @@
   let lastSelectedKey = null;
   let addPartPreviewRequest = 0;
   let addPartCheckInProgress = false;
+  let tesseractLibraryPromise = null;
+  let tesseractWorkerPromise = null;
+  let paddleOcrWorker = null;
+  let paddleOcrRequestId = 0;
+  const paddleOcrRequests = new Map();
+  let tesseractLibrarySetupMs = 0;
+  let tesseractWorkerSetupMs = 0;
+  let tesseractSetupReported = false;
+  let ocrCameraStream = null;
+  let ocrCameraSession = 0;
+  let ocrCameraTimer = null;
+  let ocrCameraScanPromise = null;
+  let latestOcrCameraResult = null;
+  const ocrElementPhotoChecks = new Map();
+  const liveOcrNearbySuppressed = new Set();
+  const liveOcrPhotoSuppressed = new Set();
+  let ocrImageSession = 0;
+  let ocrPreviewUrl = null;
+  let pdfJsPromise = null;
+  let resolveOcrPdfPageCount = null;
+  let queuedOcrPhotos = [];
+  let ocrPhotoCandidates = new Map();
+  let ocrPhotoReferenceCount = 0;
+  let ocrPhotoNearbySuppressed = 0;
+  let ocrPhotoPhotoSuppressed = 0;
+  let ocrPhotoAnalyzedCount = 0;
+  let ocrPhotoBaseSize = null;
+  let ocrPhotoZoom = 1;
+  let ocrPhotoPinchStart = null;
   let completedBagIds = new Set();
   let bagCompletionInitialized = false;
   let facetsCollapsed = true;
+  let statusFilter = 'all';
+  const statusMatchers = {
+    all: () => true,
+    checked: (item) => item.countChecked === true,
+    unchecked: (item) => item.countChecked !== true,
+    complete: (item) => item.countChecked === true && BrickReading.getCountedQuantity(item) === item.quantity,
+    missing: (item) => item.countChecked === true && BrickReading.getCountedQuantity(item) < item.quantity,
+  };
   let sortDirection = 'desc';
   let toastTimer;
   let touchRangeTimer = null;
@@ -232,6 +270,30 @@
   }
   function safeImage(value) {
     try { const url = new URL(value); return ['http:', 'https:'].includes(url.protocol) ? url.href : ''; } catch { return ''; }
+  }
+  function elementIdImageUrl(id) {
+    return `https://cdn.rebrickable.com/media/parts/elements/${encodeURIComponent(id)}.jpg`;
+  }
+  function hasOcrElementPhoto(id) {
+    if (ocrElementPhotoChecks.has(id)) return ocrElementPhotoChecks.get(id);
+    const check = new Promise((resolve) => {
+      const image = new Image();
+      let settled = false;
+      const timeout = setTimeout(() => finish(false), 5000);
+      const finish = (found) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timeout);
+        image.onload = null;
+        image.onerror = null;
+        resolve(found);
+      };
+      image.onload = () => finish(true);
+      image.onerror = () => finish(false);
+      image.src = elementIdImageUrl(id);
+    });
+    ocrElementPhotoChecks.set(id, check);
+    return check;
   }
   function partImageCandidates(item) {
     const candidates = [];
@@ -553,6 +615,7 @@
       : 'Choose Edit inventory to load a set or import a Markdown file.';
     els.apiKeyBanner.hidden = !visibleInventory.some(isFallbackPartName) || settings.provider !== 'rebrickable' || Boolean(settings.apiKey.trim());
     document.body.classList.toggle('read-mode', readMode);
+    if (!readMode) statusFilter = 'all';
     els.modeToggle.checked = !readMode;
     els.setNumber.readOnly = readMode;
     els.setNumber.setAttribute('aria-readonly', String(readMode));
@@ -729,12 +792,17 @@
     els.facetPanel.hidden = facetGroups.every(([, group]) => group.hidden);
     els.clearFacets.hidden = !Object.values(selectedFacets).some((values) => values.size);
     els.facetsContent.hidden = facetsCollapsed;
+    document.querySelectorAll('#status-filter [data-status]').forEach((button) => {
+      const active = button.dataset.status === statusFilter;
+      button.classList.toggle('active', active);
+      button.setAttribute('aria-pressed', String(active));
+    });
     els.facetToggle.setAttribute('aria-expanded', String(!facetsCollapsed));
     els.facetToggle.setAttribute('aria-label', facetsCollapsed ? 'Expand facets' : 'Collapse facets');
     let items = bagItems.filter((item) => {
       const matchesSearch = partSearchText(item).includes(search);
       const matchesFacets = Object.entries(selectedFacets).every(([type, values]) => !values.size || values.has(facetValue(item, type)));
-      return matchesSearch && matchesFacets && (!finderActive || finderMatches.has(item));
+      return matchesSearch && matchesFacets && statusMatchers[statusFilter](item) && (!finderActive || finderMatches.has(item));
     });
     const exactCount = items.filter((item) => finderMatches.get(item)?.kind === 'exact').length;
     const similarCount = items.filter((item) => finderMatches.get(item)?.kind === 'similar').length;
@@ -975,24 +1043,801 @@
     }
   }
   function addPartByElementId(value, quantity) {
+    const [result] = addPartsByElementId([{ id: value, quantity }]);
+    toast(result.addedToExisting
+      ? `Increased #${result.item.id} by ${quantity} to ${result.item.quantity}.`
+      : `Added ${quantity} of #${result.item.id}.`);
+  }
+  function addPartsByElementId(parts) {
     const targetBag = state.bags.some((bag) => bag.id === state.activeBag) ? state.activeBag : '';
-    const result = BrickInventoryEdits.addByElementId(
-      state.inventory,
-      value,
-      targetBag,
-      state.manualInventoryEdits,
-      quantity,
-    );
-    state.manualInventoryEdits = result.edits;
+    const results = parts.map(({ id, quantity }) => {
+      const result = BrickInventoryEdits.addByElementId(
+        state.inventory,
+        id,
+        targetBag,
+        state.manualInventoryEdits,
+        quantity,
+      );
+      state.manualInventoryEdits = result.edits;
+      return result;
+    });
     if (state.activeBag === SPARES_FILTER_ID) state.activeBag = 'unassigned';
     selected.clear();
     lastSelectedKey = null;
     resetFacets();
     persist();
     render();
-    toast(result.addedToExisting
-      ? `Increased #${result.item.id} by ${quantity} to ${result.item.quantity}.`
-      : `Added ${quantity} of #${result.item.id}.`);
+    return results;
+  }
+  function missingOcrParts(scanned) {
+    return BrickOcrParsing.missingParts(scanned, state.inventory);
+  }
+  function knownInventoryElementIds() {
+    return new Set(state.inventory.flatMap((item) =>
+      item.isSpare ? [] : [item.id, ...(item.elementIds || [])].map(String),
+    ).filter((id) => /^\d{6,}$/.test(id)));
+  }
+  function updateOcrAddButton() {
+    const rows = [...els.ocrReviewList.querySelectorAll('.ocr-review-row')];
+    const selectedRows = rows.filter((row) => row.querySelector('[data-ocr-selected]').checked);
+    const valid = selectedRows.every((row) => {
+      const quantity = Number(row.querySelector('[data-ocr-quantity]').value);
+      return Number.isSafeInteger(quantity) && quantity > 0;
+    });
+    els.addOcrParts.disabled = selectedRows.length === 0 || !valid;
+  }
+  function captureOcrCandidateEdits() {
+    return new Map([...els.ocrReviewList.querySelectorAll('.ocr-review-row')].map((row) => [
+      row.dataset.id,
+      {
+        selected: row.querySelector('[data-ocr-selected]').checked,
+        quantity: row.querySelector('[data-ocr-quantity]').value,
+      },
+    ]));
+  }
+  function restoreOcrCandidateEdits(edits) {
+    for (const row of els.ocrReviewList.querySelectorAll('.ocr-review-row')) {
+      const edit = edits.get(row.dataset.id);
+      if (!edit) continue;
+      row.querySelector('[data-ocr-selected]').checked = edit.selected;
+      row.querySelector('[data-ocr-quantity]').value = edit.quantity;
+    }
+    updateOcrAddButton();
+  }
+  function formatOcrDuration(durationMs) {
+    const seconds = durationMs / 1000;
+    if (seconds < 60) return `${seconds.toFixed(1)} s`;
+    return `${Math.floor(seconds / 60)} min ${Math.round(seconds % 60)} s`;
+  }
+  function formatOcrTiming(timings) {
+    if (!timings) return '';
+    const { totalMs, modelSetupMs, orientationMs, rotationMs, recognitionMs, parseMs, backend, profile, detMs, recMs, boxesCount, crossOriginIsolated, hardwareConcurrency, stageInstrumentationAvailable } = timings;
+    const stageBreakdown = stageInstrumentationAvailable
+      ? `detection ${formatOcrDuration(detMs)}, recognition ${formatOcrDuration(recMs)}, boxes ${boxesCount}`
+      : 'detection/recognition stage metrics unavailable';
+    const modelBackends = backend
+      ? `detection ${backend.detection}, recognition ${backend.recognition}`
+      : 'unavailable';
+    return `Analysis completed in ${formatOcrDuration(totalMs)} (profile ${profile}, providers ${modelBackends}, ${stageBreakdown}, cross-origin isolated ${crossOriginIsolated}, hardware threads ${hardwareConcurrency ?? 'unknown'}, model setup ${formatOcrDuration(modelSetupMs)}, orientation ${formatOcrDuration(orientationMs)}, image rotation ${formatOcrDuration(rotationMs)}, OCR ${formatOcrDuration(recognitionMs)}, parse/display ${formatOcrDuration(parseMs)}). `;
+  }
+  function renderOcrCandidates(candidates, unrecognized, referenceCount, timings = null, options = {}) {
+    const { manualQuantity = false, nearbySuppressed = 0, photoSuppressed = 0, photoCount = 0 } = options;
+    const elapsed = formatOcrTiming(timings);
+    const photoSummary = photoCount > 1 ? `Across ${photoCount} photos, ` : '';
+    const rejectedSummary = [
+      nearbySuppressed ? `${nearbySuppressed} near-existing ID${nearbySuppressed === 1 ? ' was' : 's were'} ignored as likely OCR errors` : '',
+      photoSuppressed ? `${photoSuppressed} ID${photoSuppressed === 1 ? ' had' : 's had'} no catalog photo and ${photoSuppressed === 1 ? 'was' : 'were'} ignored` : '',
+    ].filter(Boolean).join('; ');
+    const highQuantities = manualQuantity ? 0 : candidates.filter((part) => part.scannedQuantity > 100).length;
+    const lowConfidence = candidates.filter((part) => part.confidence < OCR_MIN_CONFIDENCE).length;
+    const knownIds = knownInventoryElementIds();
+    const newIdCount = candidates.filter(({ id }) => !knownIds.has(id)).length;
+    const quantityDifferenceCount = manualQuantity ? 0 : candidates.length - newIdCount;
+    const suspiciousCount = candidates.filter(({ id }) =>
+      BrickOcrParsing.nearbyElementId(id, knownIds) || (id.length === 7 && !/^[46]/.test(id)),
+    ).length;
+    els.ocrReviewList.innerHTML = candidates.map(({ id, quantity, scannedQuantity, confidence }) => {
+      const lowConfidenceRead = confidence < OCR_MIN_CONFIDENCE;
+      const highQuantity = !manualQuantity && scannedQuantity > 100;
+      const nearbyId = BrickOcrParsing.nearbyElementId(id, knownIds);
+      const suspiciousPrefix = id.length === 7 && !/^[46]/.test(id);
+      const needsReview = lowConfidenceRead || highQuantity || nearbyId || suspiciousPrefix;
+      const warning = [
+        lowConfidenceRead ? `OCR confidence is ${Math.round(confidence)}% — verify this reference.` : '',
+        highQuantity ? 'Scanned total is over 100 — verify this quantity.' : '',
+        nearbyId ? `One digit away from existing Element ID #${nearbyId}.` : '',
+        suspiciousPrefix ? 'Seven-digit IDs usually start with 4 or 6.' : '',
+      ].filter(Boolean).join(' ');
+      return `<label class="ocr-review-row ${needsReview ? 'needs-review' : ''} ${manualQuantity ? 'has-image' : ''}" data-id="${escapeHtml(id)}">
+        <input type="checkbox" data-ocr-selected ${needsReview ? '' : 'checked'}>
+        ${manualQuantity ? `<span class="ocr-candidate-image"><img src="${escapeHtml(elementIdImageUrl(id))}" alt="Photo for Element ID ${escapeHtml(id)}" loading="lazy" onerror="this.hidden=true;this.nextElementSibling.hidden=false"><span hidden aria-hidden="true">▱</span></span>` : ''}
+        <span class="ocr-review-id">#${escapeHtml(id)}</span>
+        <span class="ocr-review-quantity"><span>${manualQuantity ? 'Quantity (enter manually)' : 'Quantity to add'}</span><input type="number" min="1" step="1" value="${manualQuantity ? 1 : quantity}" data-ocr-quantity aria-label="Quantity for Element ID ${escapeHtml(id)}"></span>
+        ${needsReview ? `<span class="ocr-quantity-warning">${escapeHtml(warning)}</span>` : ''}
+      </label>`;
+    }).join('');
+    if (manualQuantity && !candidates.length) {
+      els.ocrStatus.textContent = `${elapsed}${photoSummary}no new Element IDs found${rejectedSummary ? `; ${rejectedSummary}` : ''}.`;
+    } else if (manualQuantity) {
+      els.ocrStatus.textContent = `${elapsed}${photoSummary}found ${candidates.length} new Element ID${candidates.length === 1 ? '' : 's'} to review${rejectedSummary ? `; ${rejectedSummary}` : ''}.`;
+    } else if (!referenceCount) {
+      els.ocrStatus.textContent = `${elapsed}No numeric references were recognized. ${unrecognized} row${unrecognized === 1 ? '' : 's'} could not be read.`;
+    } else if (!candidates.length) {
+      els.ocrStatus.textContent = `${elapsed}${referenceCount} references read; no new IDs or quantities to add. ${unrecognized} row${unrecognized === 1 ? '' : 's'} could not be read.`;
+    } else {
+      els.ocrStatus.textContent = `${elapsed}${referenceCount} references read: ${newIdCount} new Element ID${newIdCount === 1 ? '' : 's'} and ${quantityDifferenceCount} quantity difference${quantityDifferenceCount === 1 ? '' : 's'} to review. ${suspiciousCount ? `${suspiciousCount} suspicious ID${suspiciousCount === 1 ? ' is' : 's are'} unchecked. ` : ''}${lowConfidence ? `${lowConfidence} low-confidence reference${lowConfidence === 1 ? ' is' : 's are'} unchecked. ` : ''}${highQuantities ? `${highQuantities} scanned total${highQuantities === 1 ? ' is' : 's are'} over 100 and unchecked. ` : ''}${unrecognized} row${unrecognized === 1 ? '' : 's'} could not be read.`;
+    }
+    updateOcrAddButton();
+  }
+  function resetOcrPhotoPreview() {
+    if (ocrPreviewUrl) URL.revokeObjectURL(ocrPreviewUrl);
+    ocrPreviewUrl = null;
+    ocrPhotoBaseSize = null;
+    ocrPhotoZoom = 1;
+    ocrPhotoPinchStart = null;
+    const preview = $('ocr-photo-preview');
+    preview.hidden = true;
+    preview.classList.remove('is-processing');
+    preview.removeAttribute('aria-busy');
+    preview.style.width = '';
+    preview.style.height = '';
+    preview.scrollLeft = 0;
+    preview.scrollTop = 0;
+    $('ocr-photo-content').style.width = '';
+    $('ocr-photo-content').style.height = '';
+    $('ocr-photo-zoom-controls').hidden = true;
+    const image = $('ocr-photo-image');
+    image.onload = null;
+    image.removeAttribute('src');
+    const overlay = $('ocr-photo-overlay');
+    overlay.width = 0;
+    overlay.height = 0;
+  }
+  function showOcrPhotoPreview(picture, processing = true) {
+    resetOcrPhotoPreview();
+    const preview = $('ocr-photo-preview');
+    const image = $('ocr-photo-image');
+    ocrPreviewUrl = URL.createObjectURL(picture);
+    preview.hidden = false;
+    preview.style.width = '100%';
+    preview.style.height = '180px';
+    preview.classList.toggle('is-processing', processing);
+    if (processing) preview.setAttribute('aria-busy', 'true');
+    else preview.removeAttribute('aria-busy');
+    image.onload = () => {
+      const maxWidth = preview.parentElement?.clientWidth || window.innerWidth;
+      const scale = Math.min(maxWidth / image.naturalWidth, (window.innerHeight * 0.42) / image.naturalHeight);
+      ocrPhotoBaseSize = {
+        width: Math.round(image.naturalWidth * scale),
+        height: Math.round(image.naturalHeight * scale),
+      };
+      preview.style.width = `${ocrPhotoBaseSize.width}px`;
+      preview.style.height = `${ocrPhotoBaseSize.height}px`;
+      $('ocr-photo-zoom-controls').hidden = false;
+      setOcrPhotoZoom(1);
+    };
+    image.src = ocrPreviewUrl;
+  }
+  function setOcrPhotoZoom(zoom, anchor = null) {
+    if (!ocrPhotoBaseSize) return;
+    const preview = $('ocr-photo-preview');
+    const oldWidth = ocrPhotoBaseSize.width * ocrPhotoZoom;
+    const oldHeight = ocrPhotoBaseSize.height * ocrPhotoZoom;
+    const sourceX = anchor?.x ?? preview.clientWidth / 2;
+    const sourceY = anchor?.y ?? preview.clientHeight / 2;
+    const targetX = anchor?.targetX ?? sourceX;
+    const targetY = anchor?.targetY ?? sourceY;
+    const imageX = Number.isFinite(anchor?.imageX)
+      ? anchor.imageX
+      : oldWidth ? (preview.scrollLeft + sourceX) / oldWidth : 0.5;
+    const imageY = Number.isFinite(anchor?.imageY)
+      ? anchor.imageY
+      : oldHeight ? (preview.scrollTop + sourceY) / oldHeight : 0.5;
+    ocrPhotoZoom = Math.max(1, Math.min(4, zoom));
+    const content = $('ocr-photo-content');
+    content.style.width = `${Math.round(ocrPhotoBaseSize.width * ocrPhotoZoom)}px`;
+    content.style.height = `${Math.round(ocrPhotoBaseSize.height * ocrPhotoZoom)}px`;
+    $('ocr-photo-zoom-value').value = `${Math.round(ocrPhotoZoom * 100)}%`;
+    $('ocr-photo-zoom-out').disabled = ocrPhotoZoom <= 1;
+    $('ocr-photo-zoom-in').disabled = ocrPhotoZoom >= 4;
+    $('ocr-photo-zoom-fit').disabled = ocrPhotoZoom === 1;
+    preview.scrollLeft = imageX * preview.scrollWidth - targetX;
+    preview.scrollTop = imageY * preview.scrollHeight - targetY;
+  }
+  function finishOcrPhotoPreview() {
+    $('ocr-photo-preview').classList.remove('is-processing');
+    $('ocr-photo-preview').removeAttribute('aria-busy');
+  }
+  function loadTesseractLibrary() {
+    if (window.Tesseract) return Promise.resolve(window.Tesseract);
+    if (!tesseractLibraryPromise) {
+      const startedAt = performance.now();
+      tesseractLibraryPromise = new Promise((resolve, reject) => {
+        const script = document.createElement('script');
+        script.src = 'https://cdn.jsdelivr.net/npm/tesseract.js@6.0.1/dist/tesseract.min.js';
+        script.onload = () => {
+          tesseractLibrarySetupMs = performance.now() - startedAt;
+          window.Tesseract ? resolve(window.Tesseract) : reject(new Error('Tesseract.js did not initialize.'));
+        };
+        script.onerror = () => reject(new Error('Could not load the OCR library from the CDN.'));
+        document.head.append(script);
+      }).catch((error) => {
+        tesseractLibraryPromise = null;
+        throw error;
+      });
+    }
+    return tesseractLibraryPromise;
+  }
+  async function getTesseractWorker(timings = null) {
+    const Tesseract = await loadTesseractLibrary();
+    if (!tesseractWorkerPromise) {
+      const startedAt = performance.now();
+      tesseractWorkerPromise = Tesseract.createWorker('eng', 1, {
+        workerPath: 'https://cdn.jsdelivr.net/npm/tesseract.js@6.0.1/dist/worker.min.js',
+        corePath: 'https://cdn.jsdelivr.net/npm/tesseract.js-core@6.0.0',
+        langPath: 'https://tessdata.projectnaptha.com/4.0.0',
+        gzip: true,
+        legacyCore: true,
+        legacyLang: true,
+        logger: ({ status, progress }) => {
+          if (!els.ocrDialog.open) return;
+          const percentage = Number.isFinite(progress) ? ` ${Math.round(progress * 100)}%` : '';
+          els.ocrStatus.textContent = `${status || 'Reading page'}${percentage}`;
+        },
+      })
+        .then((worker) => {
+          tesseractWorkerSetupMs = performance.now() - startedAt;
+          return worker;
+        })
+        .catch((error) => {
+          tesseractWorkerPromise = null;
+          throw error;
+        });
+    }
+    const worker = await tesseractWorkerPromise;
+    if (timings && !tesseractSetupReported) {
+      timings.modelSetupMs += tesseractLibrarySetupMs + tesseractWorkerSetupMs;
+      tesseractSetupReported = true;
+    }
+    return worker;
+  }
+  async function readOcrPicture(picture, timings = null) {
+    const worker = await getTesseractWorker(timings);
+    const startedAt = performance.now();
+    await worker.setParameters({
+      tessedit_char_whitelist: '0123456789xX',
+      tessedit_pageseg_mode: '11',
+    });
+    const result = await worker.recognize(picture, {}, { text: true, blocks: true });
+    if (timings) timings.recognitionMs += performance.now() - startedAt;
+    return result.data;
+  }
+  function getPdfJs() {
+    if (!pdfJsPromise) {
+      const base = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/build';
+      pdfJsPromise = import(`${base}/pdf.min.mjs`)
+        .then((pdfjs) => {
+          pdfjs.GlobalWorkerOptions.workerSrc = `${base}/pdf.worker.min.mjs`;
+          return pdfjs;
+        })
+        .catch((error) => {
+          pdfJsPromise = null;
+          throw new Error(`Could not load the PDF reader: ${error.message || 'PDF.js is unavailable.'}`);
+        });
+    }
+    return pdfJsPromise;
+  }
+  function askOcrPdfPageCount(fileName, totalPages) {
+    const dialog = $('ocr-pdf-pages-dialog');
+    const input = $('ocr-pdf-last-pages');
+    $('ocr-pdf-pages-intro').textContent = `${fileName} has ${totalPages} pages. How many pages from the end should PaddleOCR analyze?`;
+    input.value = '';
+    input.max = String(totalPages);
+    return new Promise((resolve) => {
+      resolveOcrPdfPageCount = resolve;
+      dialog.showModal();
+      input.focus();
+    });
+  }
+  function finishOcrPdfPageCount(count) {
+    if (!resolveOcrPdfPageCount) return;
+    const resolve = resolveOcrPdfPageCount;
+    resolveOcrPdfPageCount = null;
+    $('ocr-pdf-pages-dialog').close();
+    resolve(count);
+  }
+  async function queueOcrPdfPages(file) {
+    const pdfjs = await getPdfJs();
+    const loadingTask = pdfjs.getDocument({ data: new Uint8Array(await file.arrayBuffer()) });
+    let pdf;
+    try {
+      pdf = await loadingTask.promise;
+      const pageCount = await askOcrPdfPageCount(file.name, pdf.numPages);
+      if (pageCount === null) return;
+      const firstPage = pdf.numPages - pageCount + 1;
+      for (let pageNumber = firstPage; pageNumber <= pdf.numPages; pageNumber += 1) {
+        const page = await pdf.getPage(pageNumber);
+        const baseViewport = page.getViewport({ scale: 1 });
+        const scale = Math.min(4, 2560 / Math.max(baseViewport.width, baseViewport.height));
+        const viewport = page.getViewport({ scale });
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.ceil(viewport.width);
+        canvas.height = Math.ceil(viewport.height);
+        const context = canvas.getContext('2d');
+        if (!context) throw new Error(`Could not render PDF page ${pageNumber}.`);
+        try {
+          await page.render({ canvasContext: context, viewport }).promise;
+          const image = await new Promise((resolve, reject) => {
+            canvas.toBlob((blob) => blob ? resolve(blob) : reject(new Error(`Could not convert PDF page ${pageNumber} to an image.`)), 'image/png');
+          });
+          queuedOcrPhotos.push(image);
+        } finally {
+          page.cleanup();
+          canvas.width = 0;
+          canvas.height = 0;
+        }
+      }
+    } finally {
+      if (pdf) await pdf.destroy();
+      else await loadingTask.destroy();
+    }
+  }
+  function getPaddleOcrWorker() {
+    if (paddleOcrWorker) return paddleOcrWorker;
+    const worker = new Worker(new URL('./ocr/paddle-worker.js', document.baseURI), { type: 'module' });
+    worker.addEventListener('message', ({ data }) => {
+      const request = paddleOcrRequests.get(data.id);
+      if (!request) return;
+      if (data.type === 'status') {
+        request.onStatus(data.message);
+        return;
+      }
+      paddleOcrRequests.delete(data.id);
+      if (data.type === 'result') request.resolve({ result: data.result, timings: data.timings, diagnostics: data.diagnostics });
+      else request.reject(new Error(data.message || 'PaddleOCR could not read the page.'));
+    });
+    worker.addEventListener('error', (event) => {
+      const error = new Error(event.message || 'The PaddleOCR worker failed.');
+      for (const request of paddleOcrRequests.values()) request.reject(error);
+      paddleOcrRequests.clear();
+      worker.terminate();
+      if (paddleOcrWorker === worker) paddleOcrWorker = null;
+    });
+    paddleOcrWorker = worker;
+    return worker;
+  }
+  async function runPaddleOcrWorker(picture, mode, session) {
+    const image = picture instanceof HTMLCanvasElement
+      ? await createImageBitmap(picture)
+      : await picture.arrayBuffer();
+    if (session !== ocrImageSession || !els.ocrDialog.open) {
+      if (image instanceof ImageBitmap) image.close();
+      return null;
+    }
+    const worker = getPaddleOcrWorker();
+    const id = ++paddleOcrRequestId;
+    return new Promise((resolve, reject) => {
+      paddleOcrRequests.set(id, {
+        resolve,
+        reject,
+        onStatus: (message) => {
+          if (session === ocrImageSession && els.ocrDialog.open) els.ocrStatus.textContent = message;
+        },
+      });
+      worker.postMessage({ id, mode, image }, [image]);
+    });
+  }
+  function readPaddleOcrPicture(picture, session) {
+    return runPaddleOcrWorker(picture, 'recognize', session);
+  }
+  async function detectPaddleOcrRotation(picture, session) {
+    const response = await runPaddleOcrWorker(picture, 'orient', session);
+    if (!response) return null;
+    const rotation = response.result;
+    return {
+      rotation: Number.isFinite(rotation) && [0, 90, 180, 270].includes(rotation) ? rotation : null,
+      timings: response.timings,
+    };
+  }
+  async function analyzePaddleOcrPhoto(picture, session) {
+    const analysisStartedAt = performance.now();
+    const timings = {
+      modelSetupMs: 0,
+      orientationMs: 0,
+      rotationMs: 0,
+      recognitionMs: 0,
+      parseMs: 0,
+      profile: 'standard',
+    };
+    let detectedDegrees = null;
+    let rotationError = null;
+    try {
+      const orientation = await detectPaddleOcrRotation(picture, session);
+      if (orientation) {
+        detectedDegrees = orientation.rotation;
+        timings.modelSetupMs += orientation.timings.modelSetupMs;
+        timings.orientationMs += orientation.timings.operationMs;
+      }
+    } catch (error) {
+      rotationError = error;
+    }
+    if (session !== ocrImageSession || !els.ocrDialog.open) return null;
+    const degrees = detectedDegrees ?? 0;
+    els.ocrStatus.textContent = detectedDegrees === null
+      ? `Page rotation not detected${rotationError ? ` (${rotationError.message || 'orientation detection failed'})` : ''}; reading in the current orientation…`
+      : `Correcting page rotation (${degrees}°) and reading…`;
+    const rotationStartedAt = performance.now();
+    const rotated = await rotateOcrPicture(picture, degrees, true);
+    timings.rotationMs = performance.now() - rotationStartedAt;
+    const paddleRead = await readPaddleOcrPicture(rotated.picture, session);
+    if (session !== ocrImageSession || !els.ocrDialog.open) return null;
+    timings.modelSetupMs += paddleRead.timings.modelSetupMs;
+    timings.recognitionMs = paddleRead.timings.operationMs;
+    timings.backend = paddleRead.timings.backend;
+    const diagnostics = paddleRead.diagnostics || {};
+    timings.detMs = diagnostics.stages?.detMs ?? 0;
+    timings.recMs = diagnostics.stages?.recMs ?? 0;
+    timings.boxesCount = diagnostics.stages?.boxesCount ?? 0;
+    timings.stageInstrumentationAvailable = diagnostics.stages?.instrumented === true;
+    timings.crossOriginIsolated = diagnostics.crossOriginIsolated === true;
+    timings.hardwareConcurrency = diagnostics.hardwareConcurrency;
+    const parseStartedAt = performance.now();
+    const data = BrickOcrParsing.fromPaddleResult(paddleRead.result);
+    await logOcrImageDimensions(picture, rotated.picture, data);
+    const ids = BrickOcrParsing.parseElementIds(data.text || '');
+    const knownIds = knownInventoryElementIds();
+    const newIds = [];
+    let nearbySuppressed = 0;
+    for (const id of ids) {
+      if (knownIds.has(id)) continue;
+      if (BrickOcrParsing.nearbyElementId(id, knownIds)) nearbySuppressed += 1;
+      else newIds.push(id);
+    }
+    const photoChecks = await Promise.all(newIds.map(async (id) => [id, await hasOcrElementPhoto(id)]));
+    if (session !== ocrImageSession || !els.ocrDialog.open) return null;
+    const validIds = photoChecks.filter(([, found]) => found).map(([id]) => id);
+    const photoSuppressed = photoChecks.length - validIds.length;
+    const candidates = scoredOcrParts(
+      data,
+      validIds.map((id) => ({ id, quantity: 1, scannedQuantity: 1 })),
+    );
+    drawOcrHighlights(
+      { parts: candidates },
+      ocrIdAssociations(data, validIds),
+      rotated,
+      $('ocr-photo-overlay'),
+      undefined,
+      undefined,
+      false,
+    );
+    timings.parseMs = performance.now() - parseStartedAt;
+    timings.totalMs = performance.now() - analysisStartedAt;
+    console.info('[OCR timing]', timings);
+    return { candidates, referenceCount: ids.length, nearbySuppressed, photoSuppressed, timings };
+  }
+  async function logOcrImageDimensions(originalPicture, ocrPicture, data) {
+    const source = await createImageBitmap(originalPicture, { imageOrientation: 'from-image' });
+    let bitmap;
+    try {
+      bitmap = await createImageBitmap(ocrPicture, { imageOrientation: 'from-image' });
+      const heights = ocrWords(data)
+        .filter((word) => word.bbox && /^\d{6,8}$/.test(String(word.text || '').trim()))
+        .map((word) => word.bbox.y1 - word.bbox.y0)
+        .sort((a, b) => a - b);
+      const medianHeight = heights.length ? heights[Math.floor(heights.length / 2)] : 'n/a';
+      console.log(`[OCR pixels] original ${source.width}x${source.height}; processed ${bitmap.width}x${bitmap.height}; median OCR ID box height ${medianHeight}px`);
+    } finally {
+      source.close();
+      bitmap?.close();
+    }
+  }
+  async function detectOcrRotation(picture, timings = null) {
+    const worker = await getTesseractWorker(timings);
+    const startedAt = performance.now();
+    const { orientation_degrees: orientation, orientation_confidence: confidence } = (await worker.detect(picture)).data;
+    if (timings) timings.orientationMs += performance.now() - startedAt;
+    if (![0, 90, 180, 270].includes(orientation) || !Number.isFinite(confidence) || confidence < 7) return null;
+    return (360 - orientation) % 360;
+  }
+  async function rotateOcrPicture(picture, degrees, reuseOriginalWhenUpright = false) {
+    const bitmap = await createImageBitmap(picture, { imageOrientation: 'from-image' });
+    const originalWidth = bitmap.width;
+    const originalHeight = bitmap.height;
+    const normalizedDegrees = ((degrees % 360) + 360) % 360;
+    if (reuseOriginalWhenUpright && normalizedDegrees === 0) {
+      bitmap.close();
+      return {
+        picture,
+        width: originalWidth,
+        height: originalHeight,
+        originalWidth,
+        originalHeight,
+        degrees: normalizedDegrees,
+      };
+    }
+    const sideways = normalizedDegrees % 180 !== 0;
+    const canvas = document.createElement('canvas');
+    canvas.width = sideways ? bitmap.height : bitmap.width;
+    canvas.height = sideways ? bitmap.width : bitmap.height;
+    const context = canvas.getContext('2d');
+    if (!context) {
+      bitmap.close();
+      throw new Error('Could not prepare the image for OCR.');
+    }
+    context.translate(canvas.width / 2, canvas.height / 2);
+    context.rotate((normalizedDegrees * Math.PI) / 180);
+    context.drawImage(bitmap, -bitmap.width / 2, -bitmap.height / 2);
+    bitmap.close();
+    return { picture: canvas, width: canvas.width, height: canvas.height, originalWidth, originalHeight, degrees: normalizedDegrees };
+  }
+  function ocrWords(data) {
+    if (Array.isArray(data.words)) return data.words;
+    return (data.blocks || []).flatMap((block) =>
+      (block.paragraphs || []).flatMap((paragraph) =>
+        (paragraph.lines || []).flatMap((line) => line.words || []),
+      ),
+    );
+  }
+  function scoredOcrParts(data, parts) {
+    const confidenceById = new Map();
+    for (const word of ocrWords(data)) {
+      const confidence = Number(word.confidence);
+      if (!Number.isFinite(confidence)) continue;
+      for (const id of String(word.text || '').match(/\d{6,}/g) || []) {
+        confidenceById.set(id, Math.max(confidenceById.get(id) || 0, confidence));
+      }
+    }
+    return parts.map((part) => ({ ...part, confidence: confidenceById.get(part.id) || 0 }));
+  }
+  function ocrIdAssociations(data, ids) {
+    const wanted = new Set(ids);
+    const found = new Map();
+    for (const word of ocrWords(data)) {
+      if (!word.bbox) continue;
+      for (const id of String(word.text || '').match(/\d{6,}/g) || []) {
+        if (wanted.has(id) && !found.has(id)) found.set(id, { id, idBox: word.bbox });
+      }
+    }
+    return [...found.values()];
+  }
+  function drawOcrHighlights(parsed, associations, rotated, canvas, outputWidth = rotated.originalWidth, outputHeight = rotated.originalHeight, showQuantity = true) {
+    const context = canvas.getContext('2d');
+    if (!context) return;
+    canvas.width = outputWidth;
+    canvas.height = outputHeight;
+    context.clearRect(0, 0, canvas.width, canvas.height);
+    context.save();
+    context.scale(canvas.width / rotated.originalWidth, canvas.height / rotated.originalHeight);
+    const parts = new Map(parsed.parts.map((part) => [part.id, part]));
+    const missingIds = new Set(missingOcrParts(parsed.parts).map((part) => part.id));
+    const originalPoint = (x, y) => {
+      if (rotated.degrees === 90) return { x: y, y: rotated.originalHeight - x };
+      if (rotated.degrees === 180) return { x: rotated.originalWidth - x, y: rotated.originalHeight - y };
+      if (rotated.degrees === 270) return { x: rotated.originalWidth - y, y: x };
+      return { x, y };
+    };
+    const originalBox = (box) => {
+      const corners = [
+        originalPoint(box.x0, box.y0),
+        originalPoint(box.x1, box.y0),
+        originalPoint(box.x0, box.y1),
+        originalPoint(box.x1, box.y1),
+      ];
+      const left = Math.min(...corners.map((point) => point.x));
+      const top = Math.min(...corners.map((point) => point.y));
+      const right = Math.max(...corners.map((point) => point.x));
+      const bottom = Math.max(...corners.map((point) => point.y));
+      return { left, top, right, bottom, width: right - left, height: bottom - top };
+    };
+    for (const association of associations) {
+      const part = parts.get(association.id);
+      if (!part) continue;
+      const idBox = originalBox(association.idBox);
+      const quantityBox = showQuantity && association.quantityBox ? originalBox(association.quantityBox) : idBox;
+      const box = {
+        left: Math.min(idBox.left, quantityBox.left),
+        top: Math.min(idBox.top, quantityBox.top),
+        right: Math.max(idBox.right, quantityBox.right),
+        bottom: Math.max(idBox.bottom, quantityBox.bottom),
+      };
+      box.height = box.bottom - box.top;
+      const isNew = missingIds.has(association.id);
+      const lowConfidence = part.confidence < OCR_MIN_CONFIDENCE;
+      const color = lowConfidence ? '#d27635' : isNew ? '#e3ba28' : '#4c9a63';
+      const label = showQuantity ? `${association.quantity}x #${association.id}` : `#${association.id}`;
+      const fontSize = Math.max(12, Math.min(48, box.height * 1.2));
+      context.font = `bold ${fontSize}px Arial`;
+      const labelWidth = context.measureText(label).width + 8;
+      const labelHeight = fontSize + 6;
+      const padding = Math.max(6, box.height * 0.25);
+      const frameLeft = Math.max(0, box.left - padding);
+      const frameTop = Math.max(0, box.top - padding - labelHeight - 2);
+      const frameRight = Math.min(rotated.originalWidth, Math.max(box.right + padding, frameLeft + labelWidth + 8));
+      const frameBottom = Math.min(rotated.originalHeight, box.bottom + padding);
+      context.strokeStyle = color;
+      context.lineWidth = Math.max(3, box.height * 0.08);
+      context.strokeRect(frameLeft, frameTop, Math.max(12, frameRight - frameLeft), Math.max(12, frameBottom - frameTop));
+      const badgeWidth = Math.min(rotated.originalWidth - frameLeft, labelWidth);
+      context.fillStyle = color;
+      context.fillRect(frameLeft, frameTop, badgeWidth, labelHeight);
+      context.fillStyle = isNew && !lowConfidence ? '#292824' : '#fff';
+      context.textBaseline = 'top';
+      context.fillText(label, frameLeft + 4, frameTop + 3, Math.max(0, badgeWidth - 8));
+    }
+    context.restore();
+  }
+  function stopOcrCamera({ preservePendingScan = false } = {}) {
+    if (!preservePendingScan) {
+      ocrCameraSession += 1;
+      ocrCameraScanPromise = null;
+    }
+    if (ocrCameraTimer !== null) clearTimeout(ocrCameraTimer);
+    ocrCameraTimer = null;
+    ocrCameraStream?.getTracks().forEach((track) => track.stop());
+    ocrCameraStream = null;
+    const video = $('ocr-camera-video');
+    if (video) video.srcObject = null;
+    const liveView = $('ocr-live-view');
+    if (liveView) {
+      liveView.hidden = true;
+      liveView.classList.remove('is-processing');
+    }
+    $('start-ocr-camera').hidden = false;
+    $('review-ocr-camera').hidden = true;
+  }
+  async function captureOcrFrame() {
+    const video = $('ocr-camera-video');
+    const scale = Math.min(1, 2560 / Math.max(video.videoWidth, video.videoHeight));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.round(video.videoWidth * scale);
+    canvas.height = Math.round(video.videoHeight * scale);
+    const context = canvas.getContext('2d');
+    if (!context) throw new Error('Camera image processing is unavailable.');
+    context.drawImage(video, 0, 0, canvas.width, canvas.height);
+    const picture = await new Promise((resolve, reject) => {
+      canvas.toBlob((blob) => blob ? resolve(blob) : reject(new Error('Could not capture a camera frame.')), 'image/jpeg', 0.9);
+    });
+    return {
+      picture,
+      width: canvas.width,
+      height: canvas.height,
+      sourceWidth: video.videoWidth,
+      sourceHeight: video.videoHeight,
+    };
+  }
+  async function scanOcrCamera(session) {
+    if (session !== ocrCameraSession || !ocrCameraStream || !els.ocrDialog.open) return;
+    try {
+      const frame = await captureOcrFrame();
+      $('ocr-live-view').classList.add('is-processing');
+      let degrees = null;
+      let rotationError = null;
+      try {
+        degrees = await detectOcrRotation(frame.picture);
+      } catch (error) {
+        rotationError = error;
+      }
+      if (session !== ocrCameraSession || !els.ocrDialog.open) return;
+      const rotated = await rotateOcrPicture(frame.picture, degrees ?? 0);
+      const data = await readOcrPicture(rotated.picture);
+      $('ocr-live-view').classList.remove('is-processing');
+      if (session !== ocrCameraSession || !els.ocrDialog.open) return;
+      const ids = BrickOcrParsing.parseElementIds(data.text || '');
+      const knownIds = knownInventoryElementIds();
+      const newIds = [];
+      for (const id of ids) {
+        if (knownIds.has(id)) continue;
+        if (BrickOcrParsing.nearbyElementId(id, knownIds)) {
+          liveOcrNearbySuppressed.add(id);
+          continue;
+        }
+        newIds.push(id);
+      }
+      const photoChecks = await Promise.all(newIds.map(async (id) => [id, await hasOcrElementPhoto(id)]));
+      if (session !== ocrCameraSession || !els.ocrDialog.open) return;
+      const validIds = photoChecks.filter(([, found]) => found).map(([id]) => id);
+      for (const [id, found] of photoChecks) {
+        if (!found) liveOcrPhotoSuppressed.add(id);
+      }
+      const currentParts = scoredOcrParts(data, validIds.map((id) => ({ id, quantity: 1, scannedQuantity: 1 })));
+      const accumulatedParts = new Map((latestOcrCameraResult?.parts || []).map((part) => [part.id, part]));
+      const newlyFound = [];
+      for (const part of currentParts) {
+        const previous = accumulatedParts.get(part.id);
+        if (!previous) newlyFound.push(part);
+        if (!previous || part.confidence > previous.confidence) accumulatedParts.set(part.id, part);
+      }
+      const parsed = { parts: [...accumulatedParts.values()], unrecognized: 0 };
+      latestOcrCameraResult = parsed;
+      if (newlyFound.length) {
+        const edits = captureOcrCandidateEdits();
+        renderOcrCandidates(parsed.parts, 0, parsed.parts.length, null, {
+          manualQuantity: true,
+          nearbySuppressed: liveOcrNearbySuppressed.size,
+          photoSuppressed: liveOcrPhotoSuppressed.size,
+        });
+        restoreOcrCandidateEdits(edits);
+      }
+      const video = $('ocr-camera-video');
+      drawOcrHighlights(
+        { parts: currentParts },
+        ocrIdAssociations(data, validIds),
+        rotated,
+        $('ocr-camera-overlay'),
+        video.videoWidth,
+        video.videoHeight,
+        false,
+      );
+      const orientationMessage = degrees === null
+        ? `Rotation not detected${rotationError ? ` (${rotationError.message})` : ''}; using current camera orientation. `
+        : `Rotation corrected ${degrees}°. `;
+      const ignored = [
+        liveOcrNearbySuppressed.size ? `${liveOcrNearbySuppressed.size} near-existing ID${liveOcrNearbySuppressed.size === 1 ? '' : 's'} ignored` : '',
+        liveOcrPhotoSuppressed.size ? `${liveOcrPhotoSuppressed.size} ID${liveOcrPhotoSuppressed.size === 1 ? ' has' : 's have'} no catalog photo` : '',
+      ].filter(Boolean).join('; ');
+      els.ocrStatus.textContent = `${orientationMessage}Live scan: ${parsed.parts.length} unique ID${parsed.parts.length === 1 ? '' : 's'} with catalog photos collected; proposals stay below when an ID leaves the frame, and quantities are not read. Camera ${frame.sourceWidth}×${frame.sourceHeight}, OCR frame ${frame.width}×${frame.height}${ignored ? ` (${ignored})` : ''}.`;
+    } catch (error) {
+      $('ocr-live-view').classList.remove('is-processing');
+      if (session === ocrCameraSession) {
+        els.ocrStatus.textContent = `Live scan stopped: ${error.message || 'OCR is unavailable.'}`;
+        stopOcrCamera();
+      }
+    }
+    if (session === ocrCameraSession && ocrCameraStream) {
+      ocrCameraTimer = setTimeout(() => {
+        ocrCameraScanPromise = scanOcrCamera(session);
+      }, 1200);
+    }
+  }
+  async function startOcrCamera() {
+    if (queuedOcrPhotos.length || ocrPhotoAnalyzedCount) {
+      els.ocrStatus.textContent = 'Finish reviewing the queued or analyzed page photos before starting live scan.';
+      return;
+    }
+    ocrImageSession += 1;
+    stopOcrCamera();
+    resetOcrPhotoPreview();
+    latestOcrCameraResult = null;
+    liveOcrNearbySuppressed.clear();
+    liveOcrPhotoSuppressed.clear();
+    if (!navigator.mediaDevices?.getUserMedia) {
+      els.ocrStatus.textContent = 'Camera scanning is unavailable here. Choose a photo instead.';
+      return;
+    }
+    const session = ++ocrCameraSession;
+    els.ocrStatus.textContent = 'Requesting camera access…';
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: false,
+        video: {
+          facingMode: { ideal: 'environment' },
+          width: { ideal: 2560 },
+          height: { ideal: 1920 },
+        },
+      });
+      if (session !== ocrCameraSession || !els.ocrDialog.open) {
+        stream.getTracks().forEach((track) => track.stop());
+        return;
+      }
+      ocrCameraStream = stream;
+      const video = $('ocr-camera-video');
+      video.srcObject = stream;
+      await video.play();
+      const liveView = $('ocr-live-view');
+      liveView.style.aspectRatio = `${video.videoWidth} / ${video.videoHeight}`;
+      const overlay = $('ocr-camera-overlay');
+      overlay.width = video.videoWidth;
+      overlay.height = video.videoHeight;
+      overlay.getContext('2d')?.clearRect(0, 0, overlay.width, overlay.height);
+      liveView.hidden = false;
+      $('start-ocr-camera').hidden = true;
+      $('review-ocr-camera').hidden = false;
+      els.ocrStatus.textContent = 'Point the camera at the page and hold it steady.';
+      ocrCameraScanPromise = scanOcrCamera(session);
+    } catch (error) {
+      stopOcrCamera();
+      els.ocrStatus.textContent = `Camera unavailable: ${error.message || 'allow camera access or choose a photo.'}`;
+    }
   }
   async function validateElementIdWithRebrickable(elementId) {
     const apiKey = settings.provider === 'rebrickable' ? settings.apiKey.trim() : '';
@@ -1034,7 +1879,7 @@
       image.hidden = true;
       els.addPartPreviewPlaceholder.hidden = false;
     };
-    image.src = `https://cdn.rebrickable.com/media/parts/elements/${encodeURIComponent(elementId)}.jpg`;
+    image.src = elementIdImageUrl(elementId);
   }
   function removeSelectedParts() {
     const keys = new Set(selected);
@@ -1769,7 +2614,27 @@
     if (!event.target.closest('.set-search-control')) closeSetSuggestions();
   });
   els.addBag.addEventListener('click', addBag);
-  els.addPartButton.addEventListener('click', () => {
+  function openOcrDialog(startCamera) {
+    latestOcrCameraResult = null;
+    queuedOcrPhotos = [];
+    ocrPhotoCandidates = new Map();
+    ocrPhotoReferenceCount = 0;
+    ocrPhotoNearbySuppressed = 0;
+    ocrPhotoPhotoSuppressed = 0;
+    ocrPhotoAnalyzedCount = 0;
+    resetOcrPhotoPreview();
+    els.ocrImage.value = '';
+    els.ocrImage.disabled = false;
+    $('analyze-ocr-photos').disabled = true;
+    $('analyze-ocr-photos').textContent = 'Analyze photos';
+    $('start-ocr-camera').disabled = false;
+    els.ocrReviewList.replaceChildren();
+    els.ocrStatus.textContent = 'No image selected.';
+    els.addOcrParts.disabled = true;
+    els.ocrDialog.showModal();
+    if (startCamera) startOcrCamera();
+  }
+  function openManualPartDialog() {
     els.addPartId.value = '';
     els.addPartQuantity.value = '1';
     els.addPartError.hidden = true;
@@ -1777,6 +2642,232 @@
     updateAddPartPreview();
     els.addPartDialog.showModal();
     els.addPartId.focus();
+  }
+  els.addPartButton.addEventListener('click', () => els.addChoiceDialog.showModal());
+  $('close-add-choice').addEventListener('click', () => els.addChoiceDialog.close());
+  $('cancel-add-choice').addEventListener('click', () => els.addChoiceDialog.close());
+  $('add-scan-option').addEventListener('click', () => {
+    els.addChoiceDialog.close();
+    openOcrDialog(true);
+  });
+  $('add-manual-option').addEventListener('click', () => {
+    els.addChoiceDialog.close();
+    openManualPartDialog();
+  });
+  els.closeOcrDialog.addEventListener('click', () => els.ocrDialog.close());
+  els.cancelOcr.addEventListener('click', () => els.ocrDialog.close());
+  $('ocr-photo-zoom-out').addEventListener('click', () => setOcrPhotoZoom(ocrPhotoZoom - 0.25));
+  $('ocr-photo-zoom-in').addEventListener('click', () => setOcrPhotoZoom(ocrPhotoZoom + 0.25));
+  $('ocr-photo-zoom-fit').addEventListener('click', () => setOcrPhotoZoom(1));
+  const ocrPhotoPreview = $('ocr-photo-preview');
+  ocrPhotoPreview.addEventListener('wheel', (event) => {
+    if (!event.ctrlKey || !ocrPhotoBaseSize) return;
+    event.preventDefault();
+    const bounds = ocrPhotoPreview.getBoundingClientRect();
+    setOcrPhotoZoom(ocrPhotoZoom * Math.exp(-event.deltaY * 0.002), {
+      x: event.clientX - bounds.left - ocrPhotoPreview.clientLeft,
+      y: event.clientY - bounds.top - ocrPhotoPreview.clientTop,
+    });
+  }, { passive: false });
+  ocrPhotoPreview.addEventListener('touchstart', (event) => {
+    if (event.touches.length !== 2 || !ocrPhotoBaseSize) {
+      ocrPhotoPinchStart = null;
+      return;
+    }
+    event.preventDefault();
+    const bounds = ocrPhotoPreview.getBoundingClientRect();
+    const first = event.touches[0];
+    const second = event.touches[1];
+    const x = (first.clientX + second.clientX) / 2 - bounds.left - ocrPhotoPreview.clientLeft;
+    const y = (first.clientY + second.clientY) / 2 - bounds.top - ocrPhotoPreview.clientTop;
+    ocrPhotoPinchStart = {
+      distance: Math.hypot(first.clientX - second.clientX, first.clientY - second.clientY),
+      zoom: ocrPhotoZoom,
+      imageX: (ocrPhotoPreview.scrollLeft + x) / (ocrPhotoBaseSize.width * ocrPhotoZoom),
+      imageY: (ocrPhotoPreview.scrollTop + y) / (ocrPhotoBaseSize.height * ocrPhotoZoom),
+    };
+  }, { passive: false });
+  ocrPhotoPreview.addEventListener('touchmove', (event) => {
+    if (!ocrPhotoPinchStart || event.touches.length !== 2) return;
+    event.preventDefault();
+    const bounds = ocrPhotoPreview.getBoundingClientRect();
+    const first = event.touches[0];
+    const second = event.touches[1];
+    const x = (first.clientX + second.clientX) / 2 - bounds.left - ocrPhotoPreview.clientLeft;
+    const y = (first.clientY + second.clientY) / 2 - bounds.top - ocrPhotoPreview.clientTop;
+    const distance = Math.hypot(first.clientX - second.clientX, first.clientY - second.clientY);
+    setOcrPhotoZoom(ocrPhotoPinchStart.zoom * distance / ocrPhotoPinchStart.distance, {
+      imageX: ocrPhotoPinchStart.imageX,
+      imageY: ocrPhotoPinchStart.imageY,
+      targetX: x,
+      targetY: y,
+    });
+  }, { passive: false });
+  const resetOcrPhotoPinch = (event) => {
+    if (event.touches.length < 2) ocrPhotoPinchStart = null;
+  };
+  $('ocr-pdf-pages-form').addEventListener('submit', (event) => {
+    event.preventDefault();
+    const input = $('ocr-pdf-last-pages');
+    const pageCount = Number(input.value);
+    if (!input.reportValidity() || !Number.isSafeInteger(pageCount) || pageCount < 1 || pageCount > Number(input.max)) return;
+    finishOcrPdfPageCount(pageCount);
+  });
+  $('cancel-ocr-pdf-pages').addEventListener('click', () => finishOcrPdfPageCount(null));
+  $('ocr-pdf-pages-dialog').addEventListener('cancel', (event) => {
+    event.preventDefault();
+    finishOcrPdfPageCount(null);
+  });
+  ocrPhotoPreview.addEventListener('touchend', resetOcrPhotoPinch);
+  ocrPhotoPreview.addEventListener('touchcancel', resetOcrPhotoPinch);
+  $('start-ocr-camera').addEventListener('click', startOcrCamera);
+  $('review-ocr-camera').addEventListener('click', async () => {
+    els.ocrStatus.textContent = 'Finishing the current OCR read…';
+    const pendingScan = ocrCameraScanPromise;
+    stopOcrCamera({ preservePendingScan: true });
+    if (pendingScan) await pendingScan;
+    ocrCameraScanPromise = null;
+    if (latestOcrCameraResult) {
+      const edits = captureOcrCandidateEdits();
+      renderOcrCandidates(
+        latestOcrCameraResult.parts,
+        latestOcrCameraResult.unrecognized,
+        latestOcrCameraResult.parts.length,
+        null,
+        {
+          manualQuantity: true,
+          nearbySuppressed: liveOcrNearbySuppressed.size,
+          photoSuppressed: liveOcrPhotoSuppressed.size,
+        },
+      );
+      restoreOcrCandidateEdits(edits);
+    } else {
+      els.ocrStatus.textContent = 'No references have been read yet. Move closer and keep the page steady, then try again or choose a photo.';
+    }
+  });
+  els.ocrDialog.addEventListener('close', () => {
+    ocrImageSession += 1;
+    stopOcrCamera();
+    resetOcrPhotoPreview();
+  });
+  els.ocrImage.addEventListener('change', async () => {
+    const files = [...(els.ocrImage.files || [])];
+    if (!files.length) return;
+    els.ocrImage.value = '';
+    els.ocrImage.disabled = true;
+    stopOcrCamera();
+    latestOcrCameraResult = null;
+    const errors = [];
+    let cancelled = false;
+    for (const file of files) {
+      if (file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf')) {
+        els.ocrStatus.textContent = `Preparing ${file.name}…`;
+        try {
+          const before = queuedOcrPhotos.length;
+          await queueOcrPdfPages(file);
+          if (queuedOcrPhotos.length === before) cancelled = true;
+        } catch (error) {
+          errors.push(`${file.name}: ${error.message || 'PDF could not be read.'}`);
+        }
+      } else {
+        queuedOcrPhotos.push(file);
+      }
+    }
+    els.ocrImage.disabled = false;
+    if (queuedOcrPhotos.length) {
+      showOcrPhotoPreview(queuedOcrPhotos[queuedOcrPhotos.length - 1], false);
+      $('analyze-ocr-photos').disabled = false;
+      $('analyze-ocr-photos').textContent = `Analyze ${queuedOcrPhotos.length} photo${queuedOcrPhotos.length === 1 ? '' : 's'}`;
+      $('start-ocr-camera').disabled = true;
+      els.ocrStatus.textContent = `${queuedOcrPhotos.length} page image${queuedOcrPhotos.length === 1 ? '' : 's'} queued for PaddleOCR.${errors.length ? ` ${errors.join(' ')}` : ''}`;
+    } else {
+      $('analyze-ocr-photos').disabled = true;
+      els.ocrStatus.textContent = errors.length
+        ? errors.join(' ')
+        : cancelled ? 'PDF page selection cancelled.' : 'No photos or PDF pages were selected.';
+    }
+    els.addOcrParts.disabled = true;
+  });
+  $('analyze-ocr-photos').addEventListener('click', async () => {
+    if (!queuedOcrPhotos.length) return;
+    const pictures = queuedOcrPhotos;
+    queuedOcrPhotos = [];
+    const session = ++ocrImageSession;
+    stopOcrCamera();
+    latestOcrCameraResult = null;
+    els.ocrImage.disabled = true;
+    $('analyze-ocr-photos').disabled = true;
+    $('start-ocr-camera').disabled = true;
+    els.addOcrParts.disabled = true;
+    const failedPictures = [];
+    const previousEdits = captureOcrCandidateEdits();
+    els.ocrReviewList.replaceChildren();
+    for (const [index, picture] of pictures.entries()) {
+      if (session !== ocrImageSession || !els.ocrDialog.open) return;
+      showOcrPhotoPreview(picture);
+      els.ocrStatus.textContent = `Reading photo ${index + 1} of ${pictures.length}…`;
+      try {
+        const analysis = await analyzePaddleOcrPhoto(picture, session);
+        if (!analysis) return;
+        ocrPhotoReferenceCount += analysis.referenceCount;
+        ocrPhotoNearbySuppressed += analysis.nearbySuppressed;
+        ocrPhotoPhotoSuppressed += analysis.photoSuppressed;
+        ocrPhotoAnalyzedCount += 1;
+        for (const candidate of analysis.candidates) {
+          if (!ocrPhotoCandidates.has(candidate.id)) ocrPhotoCandidates.set(candidate.id, candidate);
+        }
+        finishOcrPhotoPreview();
+      } catch (error) {
+        failedPictures.push(picture);
+        console.error(`Could not read OCR photo ${picture.name || index + 1}:`, error);
+      }
+    }
+    if (session !== ocrImageSession || !els.ocrDialog.open) return;
+    queuedOcrPhotos = failedPictures;
+    els.ocrImage.disabled = false;
+    $('start-ocr-camera').disabled = failedPictures.length > 0 || ocrPhotoAnalyzedCount > 0;
+    $('analyze-ocr-photos').disabled = failedPictures.length === 0;
+    $('analyze-ocr-photos').textContent = failedPictures.length
+      ? `Retry ${failedPictures.length} failed photo${failedPictures.length === 1 ? '' : 's'}`
+      : 'Analyze photos';
+    renderOcrCandidates([...ocrPhotoCandidates.values()], 0, ocrPhotoReferenceCount, null, {
+      manualQuantity: true,
+      nearbySuppressed: ocrPhotoNearbySuppressed,
+      photoSuppressed: ocrPhotoPhotoSuppressed,
+      photoCount: ocrPhotoAnalyzedCount,
+    });
+    restoreOcrCandidateEdits(previousEdits);
+    if (failedPictures.length) {
+      els.ocrStatus.textContent += ` ${failedPictures.length} photo${failedPictures.length === 1 ? ' could' : 's could'} not be read; retry or add selected IDs.`;
+    }
+  });
+  els.ocrReviewList.addEventListener('input', updateOcrAddButton);
+  els.ocrReviewList.addEventListener('change', updateOcrAddButton);
+  els.addOcrParts.addEventListener('click', async () => {
+    const additions = [...els.ocrReviewList.querySelectorAll('.ocr-review-row')]
+      .filter((row) => row.querySelector('[data-ocr-selected]').checked)
+      .map((row) => ({ id: row.dataset.id, quantity: Number(row.querySelector('[data-ocr-quantity]').value) }));
+    if (!additions.length) return;
+    const session = ocrImageSession;
+    const knownIds = knownInventoryElementIds();
+    const newIds = [...new Set(additions.map((item) => item.id))].filter((id) => !knownIds.has(id));
+    els.addOcrParts.disabled = true;
+    try {
+      for (const id of newIds) {
+        els.ocrStatus.textContent = `Checking Element ID ${id}…`;
+        await validateElementIdWithRebrickable(id);
+      }
+      if (session !== ocrImageSession || !els.ocrDialog.open) return;
+      addPartsByElementId(additions);
+      const pieces = additions.reduce((total, item) => total + item.quantity, 0);
+      els.ocrDialog.close();
+      toast(`Added ${additions.length} missing reference${additions.length === 1 ? '' : 's'} (${pieces} pieces).`);
+    } catch (error) {
+      if (session === ocrImageSession && els.ocrDialog.open) {
+        els.ocrStatus.textContent = `Could not add the scanned references: ${error.message || 'invalid Element ID or quantity.'}`;
+        updateOcrAddButton();
+      }
+    }
   });
   els.addPartId.addEventListener('input', () => {
     els.addPartError.hidden = true;
@@ -1942,8 +3033,15 @@
     render();
   });
   els.clearFacets.addEventListener('click', () => { resetFacets(); render(); });
+  $('status-filter').addEventListener('click', (event) => {
+    const button = event.target.closest('[data-status]');
+    if (!button) return;
+    statusFilter = button.dataset.status;
+    render();
+  });
   els.emptyClearFilters.addEventListener('click', () => {
     els.filter.value = '';
+    statusFilter = 'all';
     resetFacets();
     clearFinderCriteria();
     render();

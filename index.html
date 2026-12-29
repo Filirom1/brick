@@ -111,15 +111,9 @@
             </div>
           </div>
         </div>
-        <div class="reading-actions">
-          <p id="missing-summary" class="reading-summary" role="status" aria-live="polite"></p>
-          <div class="reading-action-buttons">
-            <button id="share-missing-button" class="button button-primary" type="button"><svg class="share-icon" viewBox="0 0 16 16" aria-hidden="true"><circle cx="12" cy="3" r="2"></circle><circle cx="4" cy="8" r="2"></circle><circle cx="12" cy="13" r="2"></circle><path d="m5.8 7 4.4-2.8m-4.4 5.6 4.4 2.8"></path></svg><span id="share-missing-label">Share missing list</span></button>
-          </div>
-        </div>
         <section class="part-finder" aria-label="Find parts by dimensions and color">
           <div class="part-finder-heading">
-            <div><strong>Part finder</strong><span>Dimension limits adapt to the pieces in this set. Use +/− or enter a value; sliders give small sizes more precision. 0 means no dimension filter. Click the piece for colors.</span></div>
+            <div><strong>Part finder</strong><span>Looking for a specific brick? Set its size with + / − (leave at 0 to ignore a size), then tap a piece to pick its color.</span></div>
             <div class="part-finder-actions">
               <button id="clear-part-finder" class="text-button" type="button" aria-label="Clear Part Finder" title="Clear Part Finder" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 7 10 10M17 7 7 17"></path></svg></button>
               <button id="toggle-part-finder" class="expand-icon-button" type="button" aria-label="Expand part finder" aria-expanded="false" aria-controls="part-finder-content"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"></path></svg></button>
@@ -195,7 +189,7 @@
           </div>
         </section>
         <section id="facet-panel" class="facet-panel" aria-label="Filter facets" hidden>
-          <div class="facet-heading"><div><strong>Facets</strong><span>Multi-select within a group · counts = pieces</span></div><div class="facet-heading-actions"><button id="clear-facets" class="text-button" type="button" aria-label="Clear facets" title="Clear facets" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 7 10 10M17 7 7 17"></path></svg></button><button id="toggle-facets" class="expand-icon-button" type="button" aria-expanded="false" aria-label="Expand facets" aria-controls="facets-content"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"></path></svg></button></div></div>
+          <div class="facet-heading"><div><strong>Facets</strong><span>Tap to narrow down the parts. Numbers show how many pieces match.</span></div><div class="facet-heading-actions"><button id="clear-facets" class="text-button" type="button" aria-label="Clear facets" title="Clear facets" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 7 10 10M17 7 7 17"></path></svg></button><button id="toggle-facets" class="expand-icon-button" type="button" aria-expanded="false" aria-label="Expand facets" aria-controls="facets-content"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"></path></svg></button></div></div>
           <div id="facets-content" class="facets-grid">
             <section class="facet-group" id="color-facet-group"><h3>Color</h3><div id="color-facets" class="facet-options"></div></section>
             <section class="facet-group" id="size-facet-group"><h3>Size</h3><div id="size-facets" class="facet-options"></div></section>
@@ -203,6 +197,22 @@
             <section class="facet-group" id="design-facet-group"><h3>Design ID</h3><div id="design-facets" class="facet-options"></div></section>
           </div>
         </section>
+        <div id="status-filter" class="status-filter" role="group" aria-label="Filter by count status">
+          <div class="facet-heading"><div><strong>Status filtering</strong></div></div>
+          <div class="status-filter-options">
+          <button type="button" class="status-chip active" data-status="all" aria-pressed="true">All</button>
+          <button type="button" class="status-chip" data-status="checked" aria-pressed="false">Checked</button>
+          <button type="button" class="status-chip" data-status="unchecked" aria-pressed="false">Not checked</button>
+          <button type="button" class="status-chip" data-status="complete" aria-pressed="false">Complete</button>
+          <button type="button" class="status-chip" data-status="missing" aria-pressed="false">Missing</button>
+          </div>
+          <div class="reading-actions">
+            <p id="missing-summary" class="reading-summary" role="status" aria-live="polite"></p>
+            <div class="reading-action-buttons">
+              <button id="share-missing-button" class="button button-primary" type="button"><svg class="share-icon" viewBox="0 0 16 16" aria-hidden="true"><circle cx="12" cy="3" r="2"></circle><circle cx="4" cy="8" r="2"></circle><circle cx="12" cy="13" r="2"></circle><path d="m5.8 7 4.4-2.8m-4.4 5.6 4.4 2.8"></path></svg><span id="share-missing-label">Share missing list</span></button>
+            </div>
+          </div>
+        </div>
         <div id="selection-bar" class="selection-bar editor-only" hidden>
           <span><strong id="selection-count">0</strong><span class="selection-count-label"> selected</span></span>
           <select id="assign-bag" aria-label="Choose a bag"><option value="">Move to…</option></select>
@@ -212,7 +222,7 @@
             <button id="clear-selection" class="button button-quiet edit-action-button" type="button" aria-label="Clear selection" title="Clear selection" disabled><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 4 8 8m0-8-8 8"></path></svg><span class="button-label">Clear selection</span></button>
           </div>
           <div class="selection-actions">
-            <button id="add-part-button" class="button button-quiet edit-action-button" type="button" aria-label="Add part" title="Add part"><span class="action-icon" aria-hidden="true">+</span><span class="button-label">Add</span></button>
+            <button id="add-part-button" class="button button-quiet edit-action-button" type="button" aria-label="Add parts" title="Add parts"><span class="action-icon" aria-hidden="true">+</span><span class="button-label">Add</span></button>
             <button id="update-selected" class="button button-quiet edit-action-button" type="button" aria-label="Update selected parts" title="Update selected parts" disabled><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 11.5V13h1.5L12.8 4.7l-1.5-1.5L3 11.5Z"></path><path d="m10.5 5.5 1.5 1.5M3 15h10"></path></svg><span class="button-label">Update selected</span></button>
             <button id="remove-selected" class="button button-quiet edit-action-button" type="button" aria-label="Remove selected parts" title="Remove selected parts" disabled><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 4.5h11M6 4.5V3h4v1.5m2.5 0-.6 9h-5.8l-.6-9M6.5 7v4m3-4v4"></path></svg><span class="button-label">Remove selected</span></button>
           </div>
@@ -251,6 +261,15 @@
       <div class="dialog-actions"><button class="button button-quiet" value="cancel">Cancel</button><button id="save-settings" class="button button-primary" value="save">Save</button></div>
     </form>
   </dialog>
+  <dialog id="add-choice-dialog" class="settings-dialog add-choice-dialog">
+    <div class="dialog-heading"><div><p class="eyebrow">EDIT INVENTORY</p><h2>Add parts</h2></div><button id="close-add-choice" class="icon-button" type="button" aria-label="Close">×</button></div>
+    <p class="dialog-intro">Choose how you want to add parts to this inventory.</p>
+    <div class="add-choice-options">
+      <button id="add-scan-option" class="add-choice-option" type="button"><strong>Scan list automatically</strong><span>Start the camera and recognize Element IDs and quantities. You can also choose a photo.</span></button>
+      <button id="add-manual-option" class="add-choice-option" type="button"><strong>Add manually</strong><span>Enter an Element ID and quantity yourself.</span></button>
+    </div>
+    <div class="dialog-actions"><button id="cancel-add-choice" class="button button-quiet" type="button">Cancel</button></div>
+  </dialog>
   <dialog id="add-part-dialog" class="settings-dialog">
     <form id="add-part-form">
       <div class="dialog-heading"><div><p class="eyebrow">EDIT INVENTORY</p><h2>Add a part</h2></div><button id="cancel-add-part" class="icon-button" type="button" aria-label="Close">×</button></div>
@@ -281,6 +300,40 @@
       <div class="dialog-actions"><button class="button button-quiet" type="button" id="cancel-update-selected-action">Cancel</button><button class="button button-primary" type="submit">Save quantities</button></div>
     </form>
   </dialog>
+  <dialog id="ocr-dialog" class="settings-dialog ocr-dialog">
+    <div class="dialog-heading"><div><p class="eyebrow">EDIT INVENTORY</p><h2>Scan an inventory page</h2></div><button id="close-ocr-dialog" class="icon-button" type="button" aria-label="Close">×</button></div>
+    <p class="dialog-intro">Add page photos or a PDF. For PDFs, choose how many pages at the end to analyze; repeated Element IDs appear once. Check the results before adding them.</p>
+    <div id="ocr-live-view" class="ocr-live-view" hidden>
+      <video id="ocr-camera-video" autoplay muted playsinline aria-label="Live inventory page camera"></video>
+      <canvas id="ocr-camera-overlay" aria-hidden="true"></canvas>
+    </div>
+    <div class="ocr-camera-actions"><button id="start-ocr-camera" class="button button-quiet" type="button">Start live scan</button><button id="review-ocr-camera" class="button button-primary" type="button" hidden>Stop and review</button></div>
+    <label class="button button-quiet ocr-choose-image" for="ocr-image-file">Add photos or PDF</label>
+    <input id="ocr-image-file" type="file" accept="image/*,application/pdf,.pdf" capture="environment" multiple hidden>
+    <button id="analyze-ocr-photos" class="button button-primary" type="button" disabled>Analyze photos</button>
+    <div id="ocr-photo-preview" class="ocr-photo-preview" role="region" tabindex="0" aria-label="Selected inventory photo. Scroll to inspect the zoomed image." hidden><div id="ocr-photo-content" class="ocr-photo-content"><img id="ocr-photo-image" alt="Selected inventory page"><canvas id="ocr-photo-overlay" aria-hidden="true"></canvas></div></div>
+    <div id="ocr-photo-zoom-controls" class="ocr-photo-zoom" aria-label="Photo zoom controls" hidden>
+      <button id="ocr-photo-zoom-out" type="button" aria-label="Zoom out" title="Zoom out">−</button>
+      <output id="ocr-photo-zoom-value" aria-live="polite">100%</output>
+      <button id="ocr-photo-zoom-in" type="button" aria-label="Zoom in" title="Zoom in">+</button>
+      <button id="ocr-photo-zoom-fit" type="button">Fit</button>
+    </div>
+    <p id="ocr-status" class="ocr-status" role="status" aria-live="polite">No image selected.</p>
+    <div id="ocr-review-list" class="ocr-review-list"></div>
+    <div class="dialog-actions"><button id="cancel-ocr" class="button button-quiet" type="button">Cancel</button><button id="add-ocr-parts" class="button button-primary" type="button" disabled>Add selected</button></div>
+  </dialog>
+  <dialog id="ocr-pdf-pages-dialog" class="settings-dialog">
+    <div class="dialog-heading"><div><p class="eyebrow">PDF IMPORT</p><h2>Choose pages to analyze</h2></div></div>
+    <p id="ocr-pdf-pages-intro" class="dialog-intro"></p>
+    <form id="ocr-pdf-pages-form">
+      <label class="field-label" for="ocr-pdf-last-pages">Number of pages from the end</label>
+      <input id="ocr-pdf-last-pages" type="number" min="1" step="1" required>
+      <div class="dialog-actions">
+        <button id="cancel-ocr-pdf-pages" class="button button-quiet" type="button">Cancel PDF</button>
+        <button class="button button-primary" type="submit">Add pages</button>
+      </div>
+    </form>
+  </dialog>
   <dialog id="qr-import-dialog" class="qr-import-dialog">
     <div class="dialog-heading">
       <div><p class="eyebrow">IMPORT</p><h2>Scan a Brick QR code</h2></div>
@@ -305,6 +358,7 @@
   <script src="part-finder.js" defer></script>
   <script src="reading-progress.js" defer></script>
   <script src="inventory-edits.js" defer></script>
+  <script src="ocr/parse.js" defer></script>
   <script src="app.js" defer></script>
 </body>
 </html>
