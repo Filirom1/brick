@@ -4,6 +4,7 @@
   const QR_FRAGMENT_STORAGE = 'brick-qr-fragment-';
   const SPARES_FILTER_ID = '__spares__';
   const PARTS_ZOOM_STORAGE_KEY = 'brick-parts-zoom-v1';
+  const SORT_PREFERENCES_STORAGE_KEY = 'brick-sort-preferences-v1';
   const MIN_PARTS_ZOOM = 60;
   const MAX_PARTS_ZOOM = 160;
   const PARTS_ZOOM_STEP = 10;
@@ -13,9 +14,9 @@
     setNumber: $('set-number'), loadSet: $('load-set'), loadSetLabel: $('load-set-label'), setSuggestions: $('set-suggestions'), connectionHint: $('connection-hint'), apiKeyBanner: $('api-key-banner'), configureApiKey: $('configure-api-key'), suggestionHint: $('set-suggestion-hint'), bagSetLabel: $('bag-set-label'), bagList: $('bag-list'),
     addBag: $('add-bag'), partsHeading: $('parts-heading'), partsCount: $('parts-count'), filter: $('filter-input'), sort: $('sort-select'), sortSecondary: $('sort-secondary'), sortDirection: $('sort-direction'),
     partsZoom: $('parts-zoom'), partsZoomValue: $('parts-zoom-value'), zoomToggle: $('zoom-toggle'), zoomOut: $('zoom-out'), zoomIn: $('zoom-in'),
-    grid: $('parts-grid'), empty: $('empty-state'), emptyTitle: $('empty-state-title'), emptyText: $('empty-state-text'), loading: $('loading-state'), selectionBar: $('selection-bar'), selectionCount: $('selection-count'),
+    grid: $('parts-grid'), empty: $('empty-state'), emptyTitle: $('empty-state-title'), emptyText: $('empty-state-text'), loading: $('loading-state'), selectionBar: $('selection-bar'), selectionCount: $('selection-count'), addPartButton: $('add-part-button'), addPartDialog: $('add-part-dialog'), addPartForm: $('add-part-form'), addPartId: $('add-part-id'), cancelAddPart: $('cancel-add-part'), cancelAddPartAction: $('cancel-add-part-action'), removeSelected: $('remove-selected'),
     modeToggle: $('mode-toggle'), modeSwitch: $('mode-switch'), missingSummary: $('missing-summary'), printMissing: $('print-missing-button'), shareMissing: $('share-missing-button'),
-    selectionHint: $('selection-hint'), selectAll: $('select-all'), facetPanel: $('facet-panel'), facetsContent: $('facets-content'), facetToggle: $('toggle-facets'), clearFacets: $('clear-facets'), colorFacets: $('color-facets'), sizeFacets: $('size-facets'), quantityFacets: $('quantity-facets'), designFacets: $('design-facets'),
+    selectAll: $('select-all'), facetPanel: $('facet-panel'), facetsContent: $('facets-content'), facetToggle: $('toggle-facets'), clearFacets: $('clear-facets'), colorFacets: $('color-facets'), sizeFacets: $('size-facets'), quantityFacets: $('quantity-facets'), designFacets: $('design-facets'),
     finderWidth: $('finder-width'), finderLength: $('finder-length'), finderHeight: $('finder-height'),
     finderWidthSlider: $('finder-width-slider'), finderLengthSlider: $('finder-length-slider'), finderHeightSlider: $('finder-height-slider'),
     finderHeightBrickEquivalent: $('finder-height-brick-equivalent'),
@@ -30,7 +31,7 @@
     importButton: $('import-button'), importFile: $('import-file'), importQrButton: $('import-qr-button'), qrDialog: $('qr-import-dialog'), qrVideo: $('qr-video'), qrStatus: $('qr-scan-status'), qrImage: $('qr-image-file'), printButton: $('print-button'), printArea: $('print-area'), toast: $('toast'),
   };
   let state = { setId: '', setName: '', inventory: [], bags: [], activeBag: 'all' };
-  let mode = 'read';
+  let mode = new URLSearchParams(window.location.search).get('mode') === 'edit' ? 'edit' : 'read';
   const defaultBagForMode = () => mode === 'read' ? 'all' : 'unassigned';
   let partsZoom = 100;
   let settings = { ...defaultSettings };
@@ -76,6 +77,12 @@
     settings = { ...defaultSettings, ...saved.settings };
     const savedZoom = Number(localStorage.getItem(PARTS_ZOOM_STORAGE_KEY));
     if (savedZoom >= MIN_PARTS_ZOOM && savedZoom <= MAX_PARTS_ZOOM) partsZoom = savedZoom;
+    const savedSort = JSON.parse(localStorage.getItem(SORT_PREFERENCES_STORAGE_KEY) || 'null');
+    if (savedSort && typeof savedSort === 'object') {
+      if ([...els.sort.options].some((option) => option.value === savedSort.primary)) els.sort.value = savedSort.primary;
+      if ([...els.sortSecondary.options].some((option) => option.value === savedSort.secondary)) els.sortSecondary.value = savedSort.secondary;
+      if (savedSort.direction === 'asc' || savedSort.direction === 'desc') sortDirection = savedSort.direction;
+    }
   } catch { /* Start fresh if saved data is invalid. */ }
   state.activeBag = defaultBagForMode();
 
@@ -102,6 +109,13 @@
     els.zoomOut.disabled = partsZoom <= MIN_PARTS_ZOOM;
     els.zoomIn.disabled = partsZoom >= MAX_PARTS_ZOOM;
     if (save) localStorage.setItem(PARTS_ZOOM_STORAGE_KEY, String(partsZoom));
+  }
+  function persistSortPreferences() {
+    localStorage.setItem(SORT_PREFERENCES_STORAGE_KEY, JSON.stringify({
+      primary: els.sort.value,
+      secondary: els.sortSecondary.value,
+      direction: sortDirection,
+    }));
   }
   setPartsZoom(partsZoom);
   window.addEventListener('resize', () => setPartsZoom(partsZoom));
@@ -376,6 +390,15 @@
       : state.inventory.filter((item) => !item.isSpare);
     return BrickReading.getMissingParts(inventory);
   }
+  function updateMissingSummary() {
+    const missing = getMissingParts();
+    const missingPieces = totalQuantity(missing.map((item) => ({ quantity: item.missingQuantity })));
+    els.missingSummary.textContent = missing.length
+      ? `${missingPieces} missing piece${missingPieces === 1 ? '' : 's'} across ${missing.length} part type${missing.length === 1 ? '' : 's'}.`
+      : 'Parts start at the expected quantity. Adjust if needed, then use ✓ to validate each count.';
+    els.printMissing.disabled = missing.length === 0;
+    els.shareMissing.disabled = missing.length === 0;
+  }
   function renderReadingCard(item, match) {
     const imageCandidates = partImageCandidates(item);
     const image = imageCandidates[0] || '';
@@ -611,7 +634,6 @@
     }
     els.facetPanel.hidden = facetGroups.every(([, group]) => group.hidden);
     els.clearFacets.hidden = !Object.values(selectedFacets).some((values) => values.size);
-    els.selectionHint.hidden = visibleInventory.length === 0;
     els.facetsContent.hidden = facetsCollapsed;
     els.facetToggle.textContent = facetsCollapsed ? 'Expand +' : 'Collapse −';
     els.facetToggle.setAttribute('aria-expanded', String(!facetsCollapsed));
@@ -670,10 +692,6 @@
       }
       return a.name.localeCompare(b.name, 'en');
     });
-    const allVisibleSelected = items.length > 0 && items.every((item) => selected.has(item.key));
-    els.selectAll.hidden = readMode || items.length === 0;
-    els.selectAll.textContent = allVisibleSelected ? 'Select none' : 'Select all';
-    els.selectAll.setAttribute('aria-label', allVisibleSelected ? 'Select no visible parts' : 'Select all visible parts');
     const ascending = sortDirection === 'asc';
     els.sortDirection.textContent = ascending ? '↑' : '↓';
     els.sortDirection.title = `${ascending ? 'Ascending' : 'Descending'} order`;
@@ -695,15 +713,9 @@
     const hasInventory = visibleInventory.length > 0;
     els.empty.hidden = hasInventory || els.loading.hidden === false;
     els.grid.hidden = !hasInventory;
-    const missing = getMissingParts();
-    const missingPieces = totalQuantity(missing.map((item) => ({ quantity: item.missingQuantity })));
-    els.missingSummary.textContent = missing.length
-      ? `${missingPieces} missing piece${missingPieces === 1 ? '' : 's'} across ${missing.length} part type${missing.length === 1 ? '' : 's'}.`
-      : 'Parts start at the expected quantity. Adjust if needed, then use ✓ to validate each count.';
-    els.printMissing.disabled = missing.length === 0;
-    els.shareMissing.disabled = missing.length === 0;
-    els.selectionBar.hidden = readMode || selected.size === 0;
-    els.selectionCount.textContent = selected.size;
+    updateMissingSummary();
+    els.selectionBar.hidden = readMode;
+    updateSelectionControls();
   }
   async function fetchInventory(setId) {
     let url, headers = {};
@@ -805,8 +817,21 @@
     els.empty.hidden = true;
     els.grid.hidden = true;
     try {
-      const inventory = await fetchInventory(setId);
-      state = { setId, setName: '', inventory, bags: [], activeBag: defaultBagForMode() };
+      const apiInventory = await fetchInventory(setId);
+      const sameSet = state.setId === setId;
+      const bags = sameSet ? state.bags : [];
+      const manualInventoryEdits = sameSet ? state.manualInventoryEdits || {} : {};
+      const inventory = sameSet
+        ? BrickInventoryEdits.applyToApiInventory(apiInventory, state.inventory, bags, manualInventoryEdits)
+        : apiInventory;
+      state = {
+        setId,
+        setName: '',
+        inventory,
+        bags,
+        activeBag: sameSet ? state.activeBag : defaultBagForMode(),
+        manualInventoryEdits,
+      };
       selected.clear(); lastSelectedKey = null; resetFacets(); persist(); render();
       setConnectionHint(`${inventory.length} part entries loaded · select parts to sort them.`);
       toast(`Loaded ${inventory.length} part entries for ${setId}.`);
@@ -823,6 +848,40 @@
       render();
     }
   }
+  function addPartByElementId(value) {
+    const targetBag = state.bags.some((bag) => bag.id === state.activeBag) ? state.activeBag : '';
+    const result = BrickInventoryEdits.addByElementId(
+      state.inventory,
+      value,
+      targetBag,
+      state.manualInventoryEdits,
+    );
+    state.manualInventoryEdits = result.edits;
+    if (state.activeBag === SPARES_FILTER_ID) state.activeBag = 'unassigned';
+    selected.clear();
+    lastSelectedKey = null;
+    resetFacets();
+    persist();
+    render();
+    toast(result.addedToExisting
+      ? `Increased #${result.item.id} to ${result.item.quantity}.`
+      : `Added #${result.item.id}.`);
+  }
+  function removeSelectedParts() {
+    const keys = new Set(selected);
+    const matching = state.inventory.filter((item) => keys.has(item.key));
+    if (!matching.length) return;
+    if (!confirm(`Remove ${matching.length} selected part ${matching.length === 1 ? 'entry' : 'entries'} from this inventory?`)) return;
+    const result = BrickInventoryEdits.removeByKeys(state.inventory, keys, state.manualInventoryEdits);
+    state.inventory = result.inventory;
+    state.manualInventoryEdits = result.edits;
+    selected.clear();
+    lastSelectedKey = null;
+    resetFacets();
+    persist();
+    render();
+    toast(`Removed ${result.removed.length} part ${result.removed.length === 1 ? 'entry' : 'entries'}.`);
+  }
   function addBag() {
     if (!state.setId && !state.inventory.length) { toast('Load or import a set before creating a bag.'); return; }
     const suggested = `Bag ${state.bags.length + 1}`;
@@ -838,19 +897,49 @@
     for (const item of state.inventory) if (selected.has(item.key)) item.bagId = target === '__unassigned__' ? '' : target;
     const count = selected.size; selected.clear(); lastSelectedKey = null; persist(); render(); toast(`Moved ${count} part ${count === 1 ? 'entry' : 'entries'}.`);
   }
+  function updateSelectionControls() {
+    const inputs = els.grid.querySelectorAll('[data-select]');
+    let allVisibleSelected = inputs.length > 0;
+    for (const input of inputs) {
+      if (!selected.has(input.dataset.select)) {
+        allVisibleSelected = false;
+        break;
+      }
+    }
+    els.selectAll.hidden = mode === 'read' || inputs.length === 0;
+    els.selectAll.textContent = allVisibleSelected ? 'Select none' : 'Select all';
+    els.selectAll.setAttribute('aria-label', allVisibleSelected ? 'Select no visible parts' : 'Select all visible parts');
+    const hasSelection = selected.size > 0;
+    els.selectionCount.textContent = selected.size;
+    els.removeSelected.disabled = mode === 'read' || !hasSelection;
+    els.clearSelection.disabled = !hasSelection;
+    els.assignBag.disabled = !hasSelection;
+    els.assign.disabled = !hasSelection;
+  }
+  function updateSelectedCard(input) {
+    const isSelected = selected.has(input.dataset.select);
+    input.checked = isSelected;
+    input.closest('.part-card')?.classList.toggle('selected', isSelected);
+  }
   function togglePartSelection(key, range) {
     const shouldSelect = !selected.has(key);
     const visible = [...els.grid.querySelectorAll('[data-select]')];
     const end = visible.findIndex((input) => input.dataset.select === key);
     const start = range && lastSelectedKey ? visible.findIndex((input) => input.dataset.select === lastSelectedKey) : -1;
+    let affected;
     if (start >= 0 && end >= 0) {
-      for (const input of visible.slice(Math.min(start, end), Math.max(start, end) + 1)) {
+      affected = visible.slice(Math.min(start, end), Math.max(start, end) + 1);
+      for (const input of affected) {
         if (shouldSelect) selected.add(input.dataset.select); else selected.delete(input.dataset.select);
       }
-    } else if (shouldSelect) selected.add(key);
-    else selected.delete(key);
+    } else {
+      if (shouldSelect) selected.add(key);
+      else selected.delete(key);
+      affected = end >= 0 ? [visible[end]] : [];
+    }
+    for (const input of affected) updateSelectedCard(input);
     lastSelectedKey = key;
-    render();
+    updateSelectionControls();
   }
   function deleteBag(id) {
     const bag = state.bags.find((item) => item.id === id);
@@ -874,6 +963,7 @@
   }
   function importMarkdown(content) {
     state = BrickMarkdownTransfer.deserialize(content);
+    state.manualInventoryEdits = {};
     state.activeBag = defaultBagForMode();
     selected.clear(); lastSelectedKey = null; resetFacets(); els.setNumber.value = state.setId; persist(); render();
     setConnectionHint(`${state.inventory.length} part entries imported from Markdown.`);
@@ -1069,10 +1159,24 @@
       toast(`Could not share the missing-parts list: ${error.message || 'sharing is unavailable.'}`);
     }
   }
-  function updateCount(item, action) {
+  function updateCount(item, action, card) {
     BrickReading.updateCount(item, action);
+    const counted = getCountedQuantity(item) ?? 0;
+    const missing = item.quantity - counted;
+    const checked = item.countChecked === true;
+    const progress = card.querySelector('.count-progress');
+    progress.firstChild.nodeValue = String(counted);
+    progress.classList.toggle('missing', missing > 0);
+    progress.classList.toggle('complete', missing === 0);
+    card.querySelector('[data-count-action="decrement"]').disabled = counted === 0;
+    card.querySelector('[data-count-action="increment"]').disabled = counted >= item.quantity;
+    const validate = card.querySelector('[data-count-action="validate"]');
+    validate.classList.toggle('validated', checked);
+    validate.disabled = checked;
+    validate.setAttribute('aria-label', `${checked ? 'Count validated' : 'Validate count'} for ${item.name}: ${missing} missing`);
+    validate.title = checked ? 'Count validated' : 'Validate counted quantity';
     persist();
-    render();
+    updateMissingSummary();
   }
   function receiveQrFragment(fragment) {
     const storageKey = `${QR_FRAGMENT_STORAGE}${fragment.id}`;
@@ -1160,6 +1264,7 @@
     if (els.qrDialog.open) els.qrDialog.close();
     if (completedBagStorageKey) localStorage.removeItem(completedBagStorageKey);
     state = imported;
+    state.manualInventoryEdits = {};
     state.activeBag = defaultBagForMode();
     selected.clear(); lastSelectedKey = null; resetFacets();
     els.setNumber.value = state.setId;
@@ -1325,8 +1430,39 @@
     if (!event.target.closest('.set-search-control')) closeSetSuggestions();
   });
   els.addBag.addEventListener('click', addBag);
+  els.addPartButton.addEventListener('click', () => {
+    els.addPartId.value = '';
+    els.addPartDialog.showModal();
+    els.addPartId.focus();
+  });
+  els.cancelAddPart.addEventListener('click', () => els.addPartDialog.close());
+  els.cancelAddPartAction.addEventListener('click', () => els.addPartDialog.close());
+  els.addPartForm.addEventListener('submit', (event) => {
+    event.preventDefault();
+    try {
+      addPartByElementId(els.addPartId.value);
+      els.addPartDialog.close();
+    } catch (error) {
+      toast(error.message || 'Could not add that Element ID.');
+      els.addPartId.focus();
+    }
+  });
+  els.removeSelected.addEventListener('click', removeSelectedParts);
   els.modeToggle.addEventListener('change', () => {
     mode = mode === 'read' ? 'edit' : 'read';
+    state.activeBag = defaultBagForMode();
+    selected.clear();
+    lastSelectedKey = null;
+    const url = new URL(window.location.href);
+    if (mode === 'edit') url.searchParams.set('mode', 'edit');
+    else url.searchParams.delete('mode');
+    history.pushState({ mode }, '', url);
+    render();
+  });
+  window.addEventListener('popstate', () => {
+    const nextMode = new URLSearchParams(window.location.search).get('mode') === 'edit' ? 'edit' : 'read';
+    if (nextMode === mode) return;
+    mode = nextMode;
     state.activeBag = defaultBagForMode();
     selected.clear();
     lastSelectedKey = null;
@@ -1383,10 +1519,13 @@
       values.add(value);
     }
     render();
-    const keys = [...els.grid.querySelectorAll('[data-select]')].map((input) => input.dataset.select);
-    keys.forEach((key) => selected.add(key));
-    if (keys.length) lastSelectedKey = keys.at(-1);
-    render();
+    const inputs = [...els.grid.querySelectorAll('[data-select]')];
+    inputs.forEach((input) => {
+      selected.add(input.dataset.select);
+      updateSelectedCard(input);
+    });
+    if (inputs.length) lastSelectedKey = inputs.at(-1).dataset.select;
+    updateSelectionControls();
   });
   els.facetPanel.addEventListener('change', (event) => {
     const range = event.target.closest('[data-color-range]');
@@ -1406,11 +1545,15 @@
   els.clearFacets.addEventListener('click', () => { resetFacets(); render(); });
   els.facetToggle.addEventListener('click', () => { facetsCollapsed = !facetsCollapsed; render(); });
   els.selectAll.addEventListener('click', () => {
-    const keys = [...els.grid.querySelectorAll('[data-select]')].map((input) => input.dataset.select);
-    const clear = keys.length > 0 && keys.every((key) => selected.has(key));
-    for (const key of keys) if (clear) selected.delete(key); else selected.add(key);
-    lastSelectedKey = clear ? null : (keys.at(-1) || null);
-    render();
+    const inputs = [...els.grid.querySelectorAll('[data-select]')];
+    const clear = inputs.length > 0 && inputs.every((input) => selected.has(input.dataset.select));
+    for (const input of inputs) {
+      if (clear) selected.delete(input.dataset.select);
+      else selected.add(input.dataset.select);
+      updateSelectedCard(input);
+    }
+    lastSelectedKey = clear ? null : (inputs.at(-1)?.dataset.select || null);
+    updateSelectionControls();
   });
   document.addEventListener('error', (event) => {
     const image = event.target;
@@ -1431,12 +1574,15 @@
   document.addEventListener('keydown', (event) => {
     if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== 'a') return;
     if (event.target.closest?.('input, textarea, select, [contenteditable]')) return;
-    const keys = [...els.grid.querySelectorAll('[data-select]')].map((input) => input.dataset.select);
-    if (!keys.length) return;
+    const inputs = [...els.grid.querySelectorAll('[data-select]')];
+    if (!inputs.length) return;
     event.preventDefault();
-    keys.forEach((key) => selected.add(key));
-    lastSelectedKey = keys.at(-1) || null;
-    render();
+    inputs.forEach((input) => {
+      selected.add(input.dataset.select);
+      updateSelectedCard(input);
+    });
+    lastSelectedKey = inputs.at(-1)?.dataset.select || null;
+    updateSelectionControls();
   });
   els.grid.addEventListener('dragstart', (event) => {
     if (mode !== 'edit') return;
@@ -1514,7 +1660,7 @@
       const control = event.target.closest('[data-count-action]');
       if (!control) return;
       const item = state.inventory.find((part) => part.key === control.dataset.countKey);
-      if (item) updateCount(item, control.dataset.countAction);
+      if (item) updateCount(item, control.dataset.countAction, control.closest('.reading-card'));
       return;
     }
     if (event.target.closest('.part-link-details summary, .part-links a')) return;
@@ -1529,8 +1675,12 @@
     togglePartSelection(key, event.shiftKey);
   });
   els.filter.addEventListener('input', render);
-  els.sort.addEventListener('change', render);
-  els.sortSecondary.addEventListener('change', render);
+  const updateSortPreferences = () => {
+    render();
+    persistSortPreferences();
+  };
+  els.sort.addEventListener('change', updateSortPreferences);
+  els.sortSecondary.addEventListener('change', updateSortPreferences);
   const finderDimensions = [
     { key: 'width', input: els.finderWidth, slider: els.finderWidthSlider, units: 'studs', max: 99 },
     { key: 'length', input: els.finderLength, slider: els.finderLengthSlider, units: 'studs', max: 99 },
@@ -1639,7 +1789,11 @@
     els.toggleFinder.textContent = finderCollapsed ? 'Expand +' : 'Collapse −';
     els.toggleFinder.setAttribute('aria-expanded', String(!finderCollapsed));
   });
-  els.sortDirection.addEventListener('click', () => { sortDirection = sortDirection === 'asc' ? 'desc' : 'asc'; render(); });
+  els.sortDirection.addEventListener('click', () => {
+    sortDirection = sortDirection === 'asc' ? 'desc' : 'asc';
+    render();
+    persistSortPreferences();
+  });
   els.partsZoom.addEventListener('input', () => setPartsZoom(els.partsZoom.value));
   els.partsZoom.addEventListener('change', () => setPartsZoom(els.partsZoom.value, true));
   els.zoomOut.addEventListener('click', () => setPartsZoom(partsZoom - PARTS_ZOOM_STEP, true));
@@ -1665,7 +1819,12 @@
     addBag();
   });
   els.assign.addEventListener('click', assignSelected);
-  els.clearSelection.addEventListener('click', () => { selected.clear(); lastSelectedKey = null; render(); });
+  els.clearSelection.addEventListener('click', () => {
+    selected.clear();
+    lastSelectedKey = null;
+    for (const input of els.grid.querySelectorAll('[data-select]')) updateSelectedCard(input);
+    updateSelectionControls();
+  });
   function openSettings() {
     syncSettingsForm();
     els.settingsDialog.showModal();

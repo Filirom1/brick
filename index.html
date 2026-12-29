@@ -102,12 +102,18 @@
             <button id="share-missing-button" class="button button-primary" type="button">Share missing list</button>
           </div>
         </div>
-        <div class="selection-tools editor-only"><p id="selection-hint" class="interaction-hint" hidden>Shift-click a part to select a range, or drag parts onto a bag. Use facets to explore and filter values.</p><button id="select-all" class="text-button" type="button" hidden>Select all</button></div>
         <div id="selection-bar" class="selection-bar editor-only" hidden>
           <span><strong id="selection-count">0</strong> selected</span>
           <select id="assign-bag" aria-label="Choose a bag"><option value="">Move to…</option></select>
           <button id="assign-button" class="button button-dark" type="button">Assign</button>
-          <button id="clear-selection" class="text-button" type="button">Clear selection</button>
+          <div class="selection-bar-choices">
+            <button id="select-all" class="text-button" type="button" hidden>Select all</button>
+            <button id="clear-selection" class="text-button" type="button" disabled>Clear selection</button>
+          </div>
+          <div class="selection-actions">
+            <button id="add-part-button" class="button button-quiet edit-action-button" type="button"><span class="action-icon" aria-hidden="true">+</span>Add</button>
+            <button id="remove-selected" class="button button-quiet edit-action-button" type="button" disabled><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 4.5h11M6 4.5V3h4v1.5m2.5 0-.6 9h-5.8l-.6-9M6.5 7v4m3-4v4"></path></svg>Remove selected</button>
+          </div>
         </div>
         <section class="part-finder" aria-label="Find parts by dimensions and color">
           <div class="part-finder-heading">
@@ -228,6 +234,15 @@
       <div class="dialog-actions"><button class="button button-quiet" value="cancel">Cancel</button><button id="save-settings" class="button button-primary" value="save">Save</button></div>
     </form>
   </dialog>
+  <dialog id="add-part-dialog" class="settings-dialog">
+    <form id="add-part-form">
+      <div class="dialog-heading"><div><p class="eyebrow">EDIT INVENTORY</p><h2>Add a part</h2></div><button id="cancel-add-part" class="icon-button" type="button" aria-label="Close">×</button></div>
+      <p class="dialog-intro">Enter an Element ID. If it is already in the inventory, its quantity increases by one.</p>
+      <label class="field-label" for="add-part-id">Element ID</label>
+      <input id="add-part-id" type="text" inputmode="numeric" pattern="[0-9]+" placeholder="e.g. 3001" autocomplete="off" required>
+      <div class="dialog-actions"><button id="cancel-add-part-action" class="button button-quiet" type="button">Cancel</button><button class="button button-primary" type="submit">Add part</button></div>
+    </form>
+  </dialog>
   <dialog id="qr-import-dialog" class="qr-import-dialog">
     <div class="dialog-heading">
       <div><p class="eyebrow">IMPORT</p><h2>Scan a Brick QR code</h2></div>
@@ -251,6 +266,7 @@
   <script src="part-normalization.js" defer></script>
   <script src="part-finder.js" defer></script>
   <script src="reading-progress.js" defer></script>
+  <script src="inventory-edits.js" defer></script>
   <script src="app.js" defer></script>
 </body>
 </html>
