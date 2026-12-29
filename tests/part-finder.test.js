@@ -76,13 +76,24 @@ test('3D preview uses full brick-height units for named dimensions', () => {
   assert.ok(wideBrick.depthX > cube.depthX);
 });
 
-test('logarithmic slider keeps small values precise and still reaches 99', () => {
-  assert.equal(finder.valueToSlider(1), 0);
+test('dimension slider starts at zero and maps its first positive step to one', () => {
+  assert.equal(finder.valueToSlider(0), 0);
+  assert.equal(finder.valueToSlider(1), 1);
   assert.equal(finder.valueToSlider(99), 100);
-  assert.equal(finder.sliderToValue(0), 1);
+  assert.equal(finder.sliderToValue(0), 0);
+  assert.equal(finder.sliderToValue(1), 1);
   assert.equal(finder.sliderToValue(100), 99);
   assert.ok(finder.valueToSlider(6) < 50);
   assert.ok(finder.sliderToValue(99) - finder.sliderToValue(98) > finder.sliderToValue(25) - finder.sliderToValue(24));
+});
+
+test('a one-stud dimension is searchable after starting at zero', () => {
+  const item = { name: 'Plate 1 x 1' };
+  const matches = finder.findMatches([item], {
+    width: 1, length: 1, height: null, colorKey: '',
+  }, colors);
+  assert.equal(matches.length, 1);
+  assert.equal(matches[0].kind, 'exact');
 });
 
 test('dimension limits follow the largest dimensions available in the inventory', () => {

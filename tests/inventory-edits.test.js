@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { addByElementId, removeByKeys, applyToApiInventory } = require('../inventory-edits.js');
+const { addByElementId, setQuantityByKey, removeByKeys, applyToApiInventory } = require('../inventory-edits.js');
 
 function part(id, quantity, options = {}) {
   return {
@@ -31,6 +31,62 @@ test('new Element IDs are added and repeated additions accumulate', () => {
   assert.equal(inventory.length, 1);
   assert.equal(second.item.quantity, 2);
   assert.equal(second.item.image, 'https://cdn.rebrickable.com/media/parts/elements/4000.jpg');
+});
+
+test('adding a chosen quantity applies it to new and existing Element IDs', () => {
+  const inventory = [part('3001', 2)];
+  const existing = addByElementId(inventory, '3001', '', {}, 4);
+  assert.equal(existing.item.quantity, 6);
+
+  const added = addByElementId(inventory, '4000', '', existing.edits, 3);
+  assert.equal(added.item.quantity, 3);
+  assert.equal(added.edits[added.item.key].quantityDelta, 3);
+
+  const reloaded = applyToApiInventory([part('3001', 2)], inventory, [], added.edits);
+  assert.equal(reloaded.find((item) => item.id === '3001').quantity, 6);
+  assert.equal(reloaded.find((item) => item.id === '4000').quantity, 3);
+});
+
+test('adding a chosen quantity rejects non-positive or fractional amounts', () => {
+  assert.throws(() => addByElementId([], '3001', '', {}, 0), /positive whole numbers/);
+  assert.throws(() => addByElementId([], '3001', '', {}, 1.5), /positive whole numbers/);
+});
+
+test('updating a part quantity persists the exact value after API reload', () => {
+  const inventory = [part('3001', 4)];
+  inventory[0].countChecked = true;
+  inventory[0].countedQuantity = 4;
+  const result = setQuantityByKey(inventory, '3001::', 2, {});
+  assert.equal(result.item.quantity, 2);
+  assert.equal(result.item.countChecked, false);
+  assert.equal('countedQuantity' in result.item, false);
+  assert.equal(result.edits[result.item.key].quantityOverride, 2);
+
+  const reloaded = applyToApiInventory([part('3001', 4)], result.inventory, [], result.edits);
+  assert.equal(reloaded[0].quantity, 2);
+});
+
+test('setting the current quantity leaves the part and its count validation unchanged', () => {
+  const inventory = [part('3001', 2)];
+  inventory[0].countChecked = true;
+  const result = setQuantityByKey(inventory, '3001::', 2, {});
+  assert.equal(result.changed, false);
+  assert.equal(result.item.countChecked, true);
+  assert.deepEqual(result.edits, {});
+});
+
+test('setting a manually added part quantity persists it after API reload', () => {
+  const inventory = [];
+  const added = addByElementId(inventory, '4000', '', {});
+  const result = setQuantityByKey(inventory, added.item.key, 3, added.edits);
+  const reloaded = applyToApiInventory([], result.inventory, [], result.edits);
+  assert.equal(reloaded[0].quantity, 3);
+});
+
+test('rejects invalid quantities', () => {
+  const inventory = [part('3001', 2)];
+  assert.throws(() => setQuantityByKey(inventory, '3001::', 0, {}), /positive whole numbers/);
+  assert.throws(() => setQuantityByKey(inventory, '3001::', 1.5, {}), /positive whole numbers/);
 });
 
 test('same-set API reloads preserve local quantities, additions, deletions, and bag assignments', () => {

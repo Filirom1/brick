@@ -88,16 +88,18 @@
 
   function valueToSlider(value, max = 99) {
     const upperBound = Math.max(1, Number(max) || 1);
-    if (upperBound === 1) return 0;
-    const bounded = Math.max(1, Math.min(upperBound, Number(value) || 1));
-    return Math.round(Math.log(bounded) / Math.log(upperBound) * 100);
+    const bounded = Math.max(0, Math.min(upperBound, Number(value) || 0));
+    if (bounded === 0) return 0;
+    if (upperBound === 1) return 1;
+    return 1 + Math.round(Math.log(bounded) / Math.log(upperBound) * 99);
   }
 
   function sliderToValue(position, max = 99) {
     const upperBound = Math.max(1, Number(max) || 1);
-    if (upperBound === 1) return 1;
     const bounded = Math.max(0, Math.min(100, Number(position) || 0));
-    return Math.max(1, Math.min(upperBound, Math.round(Math.exp(Math.log(upperBound) * bounded / 100))));
+    if (bounded === 0) return 0;
+    if (upperBound === 1) return 1;
+    return Math.max(1, Math.min(upperBound, Math.round(Math.exp(Math.log(upperBound) * (bounded - 1) / 99))));
   }
 
   function dimensionLimits(items) {

@@ -32,6 +32,19 @@ test('Markdown exports and imports readable part names, colors, quantities, and 
   ]);
 });
 
+test('Markdown exports the set name and LEGO instructions link, then restores the set name', () => {
+  const markdown = transfer.serialize({
+    ...state,
+    setName: 'Cozy Fall Forest Cabin',
+    instructionsUrl: 'https://www.lego.com/en-us/service/buildinginstructions/10333',
+  });
+  assert.match(markdown, /^# 10333-1 — Cozy Fall Forest Cabin/m);
+  assert.match(markdown, /\[LEGO building instructions PDF\]\(https:\/\/www\.lego\.com\/en-us\/service\/buildinginstructions\/10333\)/);
+  const imported = transfer.deserialize(markdown);
+  assert.equal(imported.setName, 'Cozy Fall Forest Cabin');
+  assert.equal(imported.setId, state.setId);
+});
+
 test('Markdown export omits spare parts and fails when only spares are present', () => {
   const spare = { ...state.inventory[0], name: 'Spare part', isSpare: true };
   const markdown = transfer.serialize({ ...state, inventory: [...state.inventory, spare] });

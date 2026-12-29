@@ -58,7 +58,12 @@
     if (!Array.isArray(state.inventory)) fail('There are no parts to export.');
     const inventory = state.inventory.filter((item) => item.isSpare !== true);
     if (!inventory.length) fail('There are no regular parts to export.');
-    const lines = [`# ${escapeMarkdown(state.setId || 'Unnumbered set')}`, ''];
+    const setId = String(state.setId || 'Unnumbered set');
+    const setName = String(state.setName || '').trim();
+    const heading = `# ${escapeMarkdown(setId)}${setName ? ` — ${escapeMarkdown(setName)}` : ''}`;
+    const lines = [heading, ''];
+    const instructionsUrl = String(state.instructionsUrl || '').trim();
+    if (instructionsUrl) lines.push(`[LEGO building instructions PDF](${instructionsUrl})`, '');
     const groups = [{ id: '', name: 'Unsorted' }, ...state.bags];
     for (const bag of groups) {
       const items = inventory.filter((item) => (item.bagId || '') === bag.id);
@@ -83,12 +88,15 @@
   }
 
   function deserialize(content) {
-    let setId = '', currentBag = '';
+    let setId = '', setName = '', currentBag = '';
     const inventory = new Map(), bags = [];
     for (const raw of String(content).split(/\r?\n/)) {
       const heading = raw.match(/^#\s+(.+)$/);
       if (heading) {
-        setId = unescapeMarkdown(heading[1].trim());
+        const title = unescapeMarkdown(heading[1].trim());
+        const nameSeparator = title.indexOf(' — ');
+        setId = nameSeparator < 0 ? title : title.slice(0, nameSeparator);
+        setName = nameSeparator < 0 ? '' : title.slice(nameSeparator + 3);
         continue;
       }
       const bagHeading = raw.match(/^##\s+(.+)$/);
@@ -129,7 +137,7 @@
       else inventory.set(item.key, item);
     }
     if (!inventory.size) fail('No parts found. Expected a line like: - [ ] Plate 1 x 2 | Red | #1234567 or P3001 | × 1.');
-    return { setId, setName: '', inventory: [...inventory.values()], bags, activeBag: 'unassigned' };
+    return { setId, setName, inventory: [...inventory.values()], bags, activeBag: 'unassigned' };
   }
 
   const api = { serialize, deserialize };

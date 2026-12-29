@@ -19,6 +19,27 @@
     });
   }
 
+  function getRemainingQuantity(inventory) {
+    return inventory.reduce((total, item) =>
+      total + (item.countChecked === true ? 0 : item.quantity), 0);
+  }
+
+  function isInventoryComplete(inventory) {
+    return inventory.length > 0 && inventory.every((item) =>
+      item.countChecked === true && getCountedQuantity(item) === item.quantity,
+    );
+  }
+
+  function isInventoryChecked(inventory) {
+    return inventory.length > 0 && inventory.every((item) => item.countChecked === true);
+  }
+
+  function getNextUnverifiedPart(inventory) {
+    return inventory.find((item) =>
+      item.countChecked !== true || getCountedQuantity(item) < item.quantity,
+    ) || null;
+  }
+
   function updateCount(item, action) {
     const counted = getCountedQuantity(item);
     if (action === 'correct') {
@@ -39,5 +60,5 @@
     item.countTouched = true;
   }
 
-  return { getCountedQuantity, getMissingParts, updateCount };
+  return { getCountedQuantity, getMissingParts, getRemainingQuantity, isInventoryComplete, isInventoryChecked, getNextUnverifiedPart, updateCount };
 });

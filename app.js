@@ -11,11 +11,11 @@
   const defaultSettings = { provider: 'rebrickable', apiKey: '', apiUrl: '', customToken: '' };
   const $ = (id) => document.getElementById(id);
   const els = {
-    setNumber: $('set-number'), loadSet: $('load-set'), loadSetLabel: $('load-set-label'), setSuggestions: $('set-suggestions'), connectionHint: $('connection-hint'), apiKeyBanner: $('api-key-banner'), configureApiKey: $('configure-api-key'), suggestionHint: $('set-suggestion-hint'), bagSetLabel: $('bag-set-label'), bagList: $('bag-list'),
+    setNumber: $('set-number'), loadSet: $('load-set'), loadSetLabel: $('load-set-label'), setSuggestions: $('set-suggestions'), setDetails: $('set-details'), setName: $('set-name'), setInstructions: $('set-instructions'), connectionHint: $('connection-hint'), apiKeyBanner: $('api-key-banner'), configureApiKey: $('configure-api-key'), suggestionHint: $('set-suggestion-hint'), bagSetLabel: $('bag-set-label'), bagList: $('bag-list'),
     addBag: $('add-bag'), partsHeading: $('parts-heading'), partsCount: $('parts-count'), filter: $('filter-input'), sort: $('sort-select'), sortSecondary: $('sort-secondary'), sortDirection: $('sort-direction'),
     partsZoom: $('parts-zoom'), partsZoomValue: $('parts-zoom-value'), zoomToggle: $('zoom-toggle'), zoomOut: $('zoom-out'), zoomIn: $('zoom-in'),
-    grid: $('parts-grid'), empty: $('empty-state'), emptyTitle: $('empty-state-title'), emptyText: $('empty-state-text'), loading: $('loading-state'), selectionBar: $('selection-bar'), selectionCount: $('selection-count'), addPartButton: $('add-part-button'), addPartDialog: $('add-part-dialog'), addPartForm: $('add-part-form'), addPartId: $('add-part-id'), cancelAddPart: $('cancel-add-part'), cancelAddPartAction: $('cancel-add-part-action'), removeSelected: $('remove-selected'),
-    modeToggle: $('mode-toggle'), modeSwitch: $('mode-switch'), missingSummary: $('missing-summary'), printMissing: $('print-missing-button'), shareMissing: $('share-missing-button'),
+    grid: $('parts-grid'), empty: $('empty-state'), emptyTitle: $('empty-state-title'), emptyText: $('empty-state-text'), emptyClearFilters: $('empty-clear-filters'), loading: $('loading-state'), selectionBar: $('selection-bar'), selectionCount: $('selection-count'), addPartButton: $('add-part-button'), addPartDialog: $('add-part-dialog'), addPartForm: $('add-part-form'), addPartId: $('add-part-id'), addPartQuantity: $('add-part-quantity'), addPartPreviewImage: $('add-part-preview-image'), addPartPreviewPlaceholder: $('add-part-preview-placeholder'), addPartError: $('add-part-error'), addPartSubmit: $('add-part-submit'), addPartSubmitLabel: $('add-part-submit-label'), cancelAddPart: $('cancel-add-part'), cancelAddPartAction: $('cancel-add-part-action'), updateSelected: $('update-selected'), updateSelectedDialog: $('update-selected-dialog'), updateSelectedForm: $('update-selected-form'), updateSelectedFields: $('update-selected-fields'), cancelUpdateSelected: $('cancel-update-selected'), cancelUpdateSelectedAction: $('cancel-update-selected-action'), removeSelected: $('remove-selected'),
+    modeToggle: $('mode-toggle'), modeSwitch: $('mode-switch'), missingSummary: $('missing-summary'), shareMissing: $('share-missing-button'),
     selectAll: $('select-all'), facetPanel: $('facet-panel'), facetsContent: $('facets-content'), facetToggle: $('toggle-facets'), clearFacets: $('clear-facets'), colorFacets: $('color-facets'), sizeFacets: $('size-facets'), quantityFacets: $('quantity-facets'), designFacets: $('design-facets'),
     finderWidth: $('finder-width'), finderLength: $('finder-length'), finderHeight: $('finder-height'),
     finderWidthSlider: $('finder-width-slider'), finderLengthSlider: $('finder-length-slider'), finderHeightSlider: $('finder-height-slider'),
@@ -50,6 +50,10 @@
   let finderFeatures = new Set();
   let finderCollapsed = true;
   let lastSelectedKey = null;
+  let addPartPreviewRequest = 0;
+  let addPartCheckInProgress = false;
+  let completedBagIds = new Set();
+  let bagCompletionInitialized = false;
   let facetsCollapsed = true;
   let sortDirection = 'asc';
   let toastTimer;
@@ -301,7 +305,7 @@
   function renderFinderPreview(query, colors) {
     const color = colors.get(query.colorKey);
     const colorRgb = String(color?.rgb || '').replace(/^#/, '');
-    const fill = /^[\da-f]{6}$/i.test(colorRgb) ? `#${colorRgb}` : (query.colorKey ? '#d0cec8' : '#c7352b');
+    const fill = /^[\da-f]{6}$/i.test(colorRgb) ? `#${colorRgb}` : (query.colorKey ? '#d0cec8' : '#f8d13c');
     const width = query.width || 1, length = query.length || 1, height = query.height || 1;
     const block = BrickPartFinder.fitBlock(width, length, height, 250, 130, 66);
     const frontX = 180 + (block.depthX - block.width) / 2;
@@ -382,22 +386,108 @@
     return value;
   }
   function displaySet() { return state.setId ? `${state.setId}${state.setName ? ` · ${state.setName}` : ''}` : 'No set loaded'; }
+  function legoInstructionsUrl(setId) {
+    const legoSetNumber = String(setId).trim().replace(/-\d+$/, '');
+    return `https://www.lego.com/en-us/service/buildinginstructions/${encodeURIComponent(legoSetNumber)}`;
+  }
   function isFallbackPartName(item) { return item.name === `Part ${item.id}`; }
   function getCountedQuantity(item) { return BrickReading.getCountedQuantity(item); }
-  function getMissingParts() {
-    const inventory = mode === 'edit' && state.activeBag === SPARES_FILTER_ID
+  function getProgressInventory() {
+    return mode === 'edit' && state.activeBag === SPARES_FILTER_ID
       ? state.inventory.filter((item) => item.isSpare === true)
       : state.inventory.filter((item) => !item.isSpare);
-    return BrickReading.getMissingParts(inventory);
+  }
+  function getMissingParts() {
+    return BrickReading.getMissingParts(getProgressInventory());
   }
   function updateMissingSummary() {
-    const missing = getMissingParts();
+    const inventory = getProgressInventory();
+    const missing = BrickReading.getMissingParts(inventory);
     const missingPieces = totalQuantity(missing.map((item) => ({ quantity: item.missingQuantity })));
-    els.missingSummary.textContent = missing.length
-      ? `${missingPieces} missing piece${missingPieces === 1 ? '' : 's'} across ${missing.length} part type${missing.length === 1 ? '' : 's'}.`
-      : 'Parts start at the expected quantity. Adjust if needed, then use ✓ to validate each count.';
-    els.printMissing.disabled = missing.length === 0;
+    const remainingPieces = BrickReading.getRemainingQuantity(inventory);
+    const complete = BrickReading.isInventoryComplete(inventory);
+    els.missingSummary.classList.toggle('complete', complete);
+    els.missingSummary.classList.toggle('missing', missingPieces > 0);
+    els.missingSummary.textContent = remainingPieces > 0
+      ? `${remainingPieces} piece${remainingPieces === 1 ? '' : 's'} left to count${missingPieces > 0 ? ` · ${missingPieces} piece${missingPieces === 1 ? '' : 's'} missing` : ''}.`
+      : missingPieces > 0
+        ? `${missingPieces} piece${missingPieces === 1 ? '' : 's'} missing.`
+        : complete
+          ? `All ${totalQuantity(inventory)} pieces counted · none missing.`
+          : 'No pieces to count.';
     els.shareMissing.disabled = missing.length === 0;
+  }
+  function inventoryForBag(bagId) {
+    const regularInventory = state.inventory.filter((item) => !item.isSpare);
+    if (bagId === 'all') return regularInventory;
+    if (bagId === 'unassigned') return regularInventory.filter((item) => !item.bagId);
+    return regularInventory.filter((item) => item.bagId === bagId);
+  }
+  function renderBagNavigation(animateCompletion = false) {
+    const readMode = mode === 'read';
+    const regularInventory = state.inventory.filter((item) => !item.isSpare);
+    const spareItems = state.inventory.filter((item) => item.isSpare === true);
+    const bagSymbols = ['▱', '◇', '△', '○', '☆', '⬡', '◈', '▤', '▣', '⬟'];
+    const navItems = [
+      { id: 'unassigned', name: 'Unsorted', symbol: '○', items: regularInventory.filter((item) => !item.bagId) },
+      ...state.bags.map((bag, index) => ({
+        ...bag,
+        symbol: bagSymbols[index % bagSymbols.length],
+        items: regularInventory.filter((item) => item.bagId === bag.id),
+      })),
+      { id: 'all', name: 'All parts', symbol: '▦', items: regularInventory },
+      ...(!readMode && spareItems.length ? [{ id: SPARES_FILTER_ID, name: 'Spare parts', symbol: '✦', items: spareItems }] : []),
+    ].map((bag) => {
+      const complete = readMode && BrickReading.isInventoryComplete(bag.items);
+      return {
+        ...bag,
+        count: totalQuantity(bag.items),
+        complete,
+        checkedMissing: readMode && !complete && BrickReading.isInventoryChecked(bag.items),
+      };
+    });
+    const nextCompletedBagIds = new Set(navItems.filter((bag) => bag.complete).map((bag) => bag.id));
+    const justCompleted = animateCompletion && bagCompletionInitialized
+      ? new Set([...nextCompletedBagIds].filter((id) => !completedBagIds.has(id)))
+      : new Set();
+    completedBagIds = nextCompletedBagIds;
+    bagCompletionInitialized = true;
+    els.bagList.innerHTML = navItems.map((bag) => {
+      const status = bag.complete ? 'complete' : bag.checkedMissing ? 'checked with missing parts' : '';
+      return `<div class="bag-row ${bag.id === SPARES_FILTER_ID ? 'spare-filter-row' : ''}"><button class="bag-item ${state.activeBag === bag.id ? 'active' : ''}${bag.complete ? ' complete' : ''}${bag.checkedMissing ? ' checked-missing' : ''}${justCompleted.has(bag.id) ? ' just-completed' : ''}" data-bag="${escapeHtml(bag.id)}" type="button" aria-label="${escapeHtml(`${bag.name}, ${bag.count} parts${status ? `, ${status}` : ''}`)}"><span class="bag-symbol">${bag.symbol}</span><span class="bag-name" ${!readMode && state.bags.some((item) => item.id === bag.id) ? `contenteditable="plaintext-only" data-edit-bag="${escapeHtml(bag.id)}" aria-label="Rename bag" title="Click to rename"` : ''}>${escapeHtml(bag.name)}</span><span class="bag-count">${bag.count}</span></button>${!readMode && state.bags.some((item) => item.id === bag.id) ? `<button class="delete-bag" data-delete-bag="${escapeHtml(bag.id)}" title="Delete ${escapeHtml(bag.name)}" aria-label="Delete ${escapeHtml(bag.name)}">×</button>` : ''}</div>`;
+    }).join('');
+    const options = [`<option value="">Move to…</option>`, `<option value="__create_bag__">Create a new bag…</option>`, `<option value="__unassigned__">Unsorted</option>`, ...state.bags.map((bag) => `<option value="${escapeHtml(bag.id)}">${escapeHtml(bag.name)}</option>`)].join('');
+    els.assignBag.innerHTML = options;
+  }
+  function clearFinderCriteria() {
+    els.finderWidth.value = '';
+    els.finderLength.value = '';
+    els.finderHeight.value = '';
+    finderColorKey = '';
+    els.finderColorSection.hidden = true;
+    finderSurface = '';
+    finderGeometry = '';
+    finderFeatures.clear();
+    finderDimensions.forEach((dimension) => {
+      dimension.input.value = '';
+      syncFinderDimension(dimension);
+    });
+  }
+  function scrollToNextBagPart() {
+    requestAnimationFrame(() => {
+      const card = [...els.grid.querySelectorAll('.reading-card')].find((candidate) =>
+        !candidate.classList.contains('count-complete'),
+      );
+      if (!card) return;
+      card.scrollIntoView({
+        behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth',
+        block: 'center',
+      });
+      card.classList.remove('reading-card-next');
+      void card.offsetWidth;
+      card.classList.add('reading-card-next');
+      setTimeout(() => card.classList.remove('reading-card-next'), 1100);
+    });
   }
   function renderReadingCard(item, match) {
     const imageCandidates = partImageCandidates(item);
@@ -406,7 +496,8 @@
     const missing = item.quantity - counted;
     const checked = item.countChecked === true;
     const confirmCount = `<button class="count-validate${checked ? ' validated' : ''}" type="button" data-count-action="validate" data-count-key="${escapeHtml(item.key)}" aria-label="${checked ? 'Count validated' : 'Validate count'} for ${escapeHtml(item.name)}: ${missing} missing" title="${checked ? 'Count validated' : 'Validate counted quantity'}" ${checked ? 'disabled' : ''}><span aria-hidden="true">✓</span></button>`;
-    return `<article class="part-card reading-card">
+    const countStatus = checked ? (missing ? ' count-validated count-missing' : ' count-validated count-complete') : '';
+    return `<article class="part-card reading-card${countStatus}">
       <div class="part-image">${image ? `<img src="${escapeHtml(image)}" ${imageCandidatesAttribute(imageCandidates)} alt="${escapeHtml(item.name)}" loading="lazy"><span class="image-fallback" hidden>▱</span>` : '<span class="image-fallback">▱</span>'}</div>
       <div class="part-details">${isFallbackPartName(item) ? '' : `<p class="part-name">${finderBadge(match)}${escapeHtml(item.name)}</p>`}<div class="part-meta"><span class="part-id">${escapeHtml(partIdLabel(item.id))}</span><span class="part-qty">× ${item.quantity}</span></div>${item.color ? `<div class="part-color">${escapeHtml(item.color)}</div>` : ''}${renderPartLinks(item)}</div>
       <div class="read-counter"><div class="count-stepper">
@@ -429,6 +520,12 @@
     for (const elementId of item.elementIds || []) add(elementId, `#${elementId}`);
     if (item.designId) add(item.designId, `P${item.designId}`);
     return [...identifiers].map(([value, label]) => ({ value, label }));
+  }
+  function partSearchText(item) {
+    return [item.id, ...(item.elementIds || []), item.designId, item.name, item.color]
+      .filter(Boolean)
+      .join(' ')
+      .toLocaleLowerCase('en');
   }
   function renderPartLinks(item) {
     const identifiers = partIdentifiers(item);
@@ -462,17 +559,15 @@
     els.setNumber.setAttribute('aria-readonly', String(readMode));
     els.modeSwitch.classList.toggle('editing', !readMode);
     els.bagSetLabel.textContent = displaySet();
-    els.partsHeading.textContent = state.setId ? (state.setName || `Set ${state.setId}`) : 'Parts';
-    const bagSymbols = ['▱', '◇', '△', '○', '☆', '⬡', '◈', '▤', '▣', '⬟'];
-    const navItems = [
-      { id: 'unassigned', name: 'Unsorted', symbol: '○', count: totalQuantity(regularInventory.filter((item) => !item.bagId)) },
-      ...state.bags.map((bag, index) => ({ ...bag, symbol: bagSymbols[index % bagSymbols.length], count: totalQuantity(regularInventory.filter((item) => item.bagId === bag.id)) })),
-      { id: 'all', name: 'All parts', symbol: '▦', count: totalQuantity(regularInventory) },
-      ...(!readMode && spareItems.length ? [{ id: SPARES_FILTER_ID, name: 'Spare parts', symbol: '✦', count: totalQuantity(spareItems) }] : []),
-    ];
-    els.bagList.innerHTML = navItems.map((bag) => `<div class="bag-row ${bag.id === SPARES_FILTER_ID ? 'spare-filter-row' : ''}"><button class="bag-item ${state.activeBag === bag.id ? 'active' : ''}" data-bag="${escapeHtml(bag.id)}" type="button"><span class="bag-symbol">${bag.symbol}</span><span class="bag-name" ${!readMode && state.bags.some((item) => item.id === bag.id) ? `contenteditable="plaintext-only" data-edit-bag="${escapeHtml(bag.id)}" aria-label="Rename bag" title="Click to rename"` : ''}>${escapeHtml(bag.name)}</span><span class="bag-count">${bag.count}</span></button>${!readMode && state.bags.some((item) => item.id === bag.id) ? `<button class="delete-bag" data-delete-bag="${escapeHtml(bag.id)}" title="Delete ${escapeHtml(bag.name)}" aria-label="Delete ${escapeHtml(bag.name)}">×</button>` : ''}</div>`).join('');
-    const options = [`<option value="">Move to…</option>`, `<option value="__create_bag__">Create a new bag…</option>`, `<option value="__unassigned__">Unsorted</option>`, ...state.bags.map((bag) => `<option value="${escapeHtml(bag.id)}">${escapeHtml(bag.name)}</option>`)].join('');
-    els.assignBag.innerHTML = options;
+    els.setDetails.hidden = !state.setId;
+    els.setName.textContent = state.setName || `Set ${state.setId}`;
+    els.setInstructions.href = legoInstructionsUrl(state.setId);
+    els.partsHeading.textContent = state.setId
+      ? state.setName
+        ? `${state.setName} #${state.setId}`
+        : `Set #${state.setId}`
+      : 'Parts';
+    renderBagNavigation();
     const search = els.filter.value.trim().toLocaleLowerCase('en');
     const colorOptions = renderFinderColors(visibleInventory);
     const dimensionLimits = BrickPartFinder.dimensionLimits(visibleInventory);
@@ -497,17 +592,17 @@
     const finderActive = isFinderActive(query);
     const finderMatches = new Map(BrickPartFinder.findMatches(visibleInventory, query, colorOptions).map((match) => [match.item, match]));
     els.clearFinder.hidden = !finderActive;
-    els.finderPreview.hidden = false;
+    const hasFinderDimensions = query.width != null || query.length != null || query.height != null;
+    els.finderPreview.hidden = !hasFinderDimensions && !query.colorKey;
     if (!finderActive) els.finderColorSection.hidden = true;
-    renderFinderPreview(query, colorOptions);
+    if (!els.finderPreview.hidden) renderFinderPreview(query, colorOptions);
     const inActiveBag = (item) => state.activeBag === SPARES_FILTER_ID
       ? item.isSpare === true
       : state.activeBag === 'all' || (state.activeBag === 'unassigned' ? !item.bagId : item.bagId === state.activeBag);
     const bagItems = visibleInventory.filter(inActiveBag);
     const facetHtml = (type) => {
       const facetItems = bagItems.filter((item) => {
-        const text = `${partIdentifiers(item).join(' ')} ${item.name} ${item.color}`.toLocaleLowerCase('en');
-        return text.includes(search) && (!finderActive || finderMatches.has(item)) && Object.entries(selectedFacets).every(([selectedType, values]) =>
+        return partSearchText(item).includes(search) && (!finderActive || finderMatches.has(item)) && Object.entries(selectedFacets).every(([selectedType, values]) =>
           selectedType === type || !values.size || values.has(facetValue(item, selectedType)),
         );
       });
@@ -635,12 +730,10 @@
     els.facetPanel.hidden = facetGroups.every(([, group]) => group.hidden);
     els.clearFacets.hidden = !Object.values(selectedFacets).some((values) => values.size);
     els.facetsContent.hidden = facetsCollapsed;
-    els.facetToggle.textContent = facetsCollapsed ? 'Expand +' : 'Collapse −';
     els.facetToggle.setAttribute('aria-expanded', String(!facetsCollapsed));
     els.facetToggle.setAttribute('aria-label', facetsCollapsed ? 'Expand facets' : 'Collapse facets');
     let items = bagItems.filter((item) => {
-      const text = `${partIdentifiers(item).join(' ')} ${item.name} ${item.color}`.toLocaleLowerCase('en');
-      const matchesSearch = text.includes(search);
+      const matchesSearch = partSearchText(item).includes(search);
       const matchesFacets = Object.entries(selectedFacets).every(([type, values]) => !values.size || values.has(facetValue(item, type)));
       return matchesSearch && matchesFacets && (!finderActive || finderMatches.has(item));
     });
@@ -711,7 +804,22 @@
     };
     els.grid.innerHTML = items.map(renderCard).join('');
     const hasInventory = visibleInventory.length > 0;
-    els.empty.hidden = hasInventory || els.loading.hidden === false;
+    const noFilterResults = bagItems.length > 0 && items.length === 0;
+    const emptyBag = hasInventory && bagItems.length === 0;
+    if (noFilterResults) {
+      els.emptyTitle.textContent = 'No parts match these filters';
+      els.emptyText.textContent = 'Your inventory is still here. Clear the search and filters to show these parts.';
+    } else if (emptyBag) {
+      els.emptyTitle.textContent = 'This bag is empty';
+      els.emptyText.textContent = 'Choose another bag to view its parts.';
+    } else {
+      els.emptyTitle.textContent = onlyHiddenSpares ? 'Only spare parts' : 'Ready to sort?';
+      els.emptyText.textContent = onlyHiddenSpares
+        ? 'Switch to Edit inventory and choose Spare parts under the bags to view them.'
+        : 'Choose Edit inventory to load a set or import a Markdown file.';
+    }
+    els.emptyClearFilters.hidden = !noFilterResults;
+    els.empty.hidden = items.length > 0 || els.loading.hidden === false;
     els.grid.hidden = !hasInventory;
     updateMissingSummary();
     els.selectionBar.hidden = readMode;
@@ -763,6 +871,17 @@
     }
     return [...merged.values()];
   }
+  async function fetchSetName(setId) {
+    const apiKey = settings.apiKey.trim();
+    if (settings.provider !== 'rebrickable' || !apiKey) return '';
+    const response = await fetch(`https://rebrickable.com/api/v3/lego/sets/${encodeURIComponent(setId)}/`, {
+      headers: { Authorization: `key ${apiKey}` },
+    });
+    if (!response.ok) throw new Error(`Set details API error (${response.status}).`);
+    const details = await response.json();
+    if (typeof details.name !== 'string') throw new Error('Set details response did not include a name.');
+    return details.name;
+  }
   function hasConfiguredInventorySource() {
     return settings.provider === 'rebrickable'
       ? Boolean(settings.apiKey.trim())
@@ -813,7 +932,16 @@
     els.empty.hidden = true;
     els.grid.hidden = true;
     try {
-      const apiInventory = await fetchInventory(setId);
+      const [inventoryResult, nameResult] = await Promise.allSettled([
+        fetchInventory(setId),
+        fetchSetName(setId),
+      ]);
+      if (inventoryResult.status === 'rejected') throw inventoryResult.reason;
+      const apiInventory = inventoryResult.value;
+      const setName = nameResult.status === 'fulfilled' ? nameResult.value : '';
+      const nameWarning = nameResult.status === 'rejected'
+        ? `Set name unavailable: ${nameResult.reason?.message || 'check the API connection.'}`
+        : '';
       const sameSet = state.setId === setId;
       const bags = sameSet ? state.bags : [];
       const manualInventoryEdits = sameSet ? state.manualInventoryEdits || {} : {};
@@ -822,14 +950,14 @@
         : apiInventory;
       state = {
         setId,
-        setName: '',
+        setName: setName || (sameSet ? state.setName : ''),
         inventory,
         bags,
         activeBag: sameSet ? state.activeBag : defaultBagForMode(),
         manualInventoryEdits,
       };
       selected.clear(); lastSelectedKey = null; resetFacets(); persist(); render();
-      setConnectionHint(`${inventory.length} part entries loaded · select parts to sort them.`);
+      setConnectionHint(nameWarning || `${inventory.length} part entries loaded · select parts to sort them.`);
       toast(`Loaded ${inventory.length} part entries for ${setId}.`);
     } catch (error) {
       els.empty.hidden = state.inventory.length > 0;
@@ -844,13 +972,14 @@
       render();
     }
   }
-  function addPartByElementId(value) {
+  function addPartByElementId(value, quantity) {
     const targetBag = state.bags.some((bag) => bag.id === state.activeBag) ? state.activeBag : '';
     const result = BrickInventoryEdits.addByElementId(
       state.inventory,
       value,
       targetBag,
       state.manualInventoryEdits,
+      quantity,
     );
     state.manualInventoryEdits = result.edits;
     if (state.activeBag === SPARES_FILTER_ID) state.activeBag = 'unassigned';
@@ -860,8 +989,50 @@
     persist();
     render();
     toast(result.addedToExisting
-      ? `Increased #${result.item.id} to ${result.item.quantity}.`
-      : `Added #${result.item.id}.`);
+      ? `Increased #${result.item.id} by ${quantity} to ${result.item.quantity}.`
+      : `Added ${quantity} of #${result.item.id}.`);
+  }
+  async function validateElementIdWithRebrickable(elementId) {
+    const apiKey = settings.provider === 'rebrickable' ? settings.apiKey.trim() : '';
+    if (!apiKey) return;
+    const url = `https://rebrickable.com/api/v3/lego/elements/${encodeURIComponent(elementId)}/`;
+    const response = await fetch(url, { headers: { Authorization: `key ${apiKey}` } });
+    if (!response.ok) {
+      let detail = '';
+      try {
+        const body = await response.json();
+        detail = body.detail || body.message || '';
+      } catch { /* no JSON error body */ }
+      if (response.status === 404) throw new Error(`Element ID ${elementId} was not found on Rebrickable.`);
+      throw new Error(detail || `Could not validate Element ID ${elementId} with Rebrickable (API error ${response.status}).`);
+    }
+    const data = await response.json();
+    if (!data || typeof data !== 'object' || String(data.element_id || '').trim() !== elementId) {
+      throw new Error('Rebrickable returned an unexpected Element ID.');
+    }
+  }
+  function updateAddPartPreview() {
+    const elementId = els.addPartId.value.trim();
+    const requestId = ++addPartPreviewRequest;
+    const image = els.addPartPreviewImage;
+    image.hidden = true;
+    els.addPartPreviewPlaceholder.hidden = false;
+    if (!/^\d+$/.test(elementId)) {
+      image.removeAttribute('src');
+      return;
+    }
+    image.alt = 'Part image preview';
+    image.onload = () => {
+      if (requestId !== addPartPreviewRequest || els.addPartId.value.trim() !== elementId) return;
+      image.hidden = false;
+      els.addPartPreviewPlaceholder.hidden = true;
+    };
+    image.onerror = () => {
+      if (requestId !== addPartPreviewRequest || els.addPartId.value.trim() !== elementId) return;
+      image.hidden = true;
+      els.addPartPreviewPlaceholder.hidden = false;
+    };
+    image.src = `https://cdn.rebrickable.com/media/parts/elements/${encodeURIComponent(elementId)}.jpg`;
   }
   function removeSelectedParts() {
     const keys = new Set(selected);
@@ -878,6 +1049,47 @@
     render();
     toast(`Removed ${result.removed.length} part ${result.removed.length === 1 ? 'entry' : 'entries'}.`);
   }
+  function openUpdateSelectedDialog() {
+    const items = state.inventory.filter((item) => selected.has(item.key));
+    if (!items.length) return;
+    els.updateSelectedFields.innerHTML = items.map((item) => `
+      <label class="quantity-update-row">
+        <span class="quantity-update-part"><strong>${escapeHtml(item.name)}</strong><small>${escapeHtml(partIdLabel(item.id))} · Current: × ${item.quantity}</small></span>
+        <input type="number" min="1" step="1" inputmode="numeric" value="${item.quantity}" data-update-quantity-key="${escapeHtml(item.key)}" aria-label="Quantity for ${escapeHtml(item.name)}" required>
+      </label>
+    `).join('');
+    els.updateSelectedDialog.showModal();
+    els.updateSelectedFields.querySelector('input')?.focus();
+  }
+  function saveUpdatedQuantities(event) {
+    event.preventDefault();
+    const inputs = [...els.updateSelectedFields.querySelectorAll('[data-update-quantity-key]')];
+    if (!inputs.every((input) => input.reportValidity())) return;
+    let edits = state.manualInventoryEdits;
+    let changed = 0;
+    for (const input of inputs) {
+      const quantity = Number(input.value);
+      if (!Number.isSafeInteger(quantity) || quantity < 1) return;
+      const result = BrickInventoryEdits.setQuantityByKey(
+        state.inventory,
+        input.dataset.updateQuantityKey,
+        quantity,
+        edits,
+      );
+      edits = result.edits;
+      if (result.changed) changed += 1;
+    }
+    state.manualInventoryEdits = edits;
+    els.updateSelectedDialog.close();
+    if (!changed) {
+      toast('Quantities unchanged.');
+      return;
+    }
+    resetFacets();
+    persist();
+    render();
+    toast(`Updated ${changed} selected part ${changed === 1 ? 'quantity' : 'quantities'}.`);
+  }
   function addBag() {
     if (!state.setId && !state.inventory.length) { toast('Load or import a set before creating a bag.'); return; }
     const suggested = `Bag ${state.bags.length + 1}`;
@@ -891,7 +1103,7 @@
     const target = els.assignBag.value;
     if (!target) { toast('Choose a destination bag.'); return; }
     for (const item of state.inventory) if (selected.has(item.key)) item.bagId = target === '__unassigned__' ? '' : target;
-    const count = selected.size; selected.clear(); lastSelectedKey = null; persist(); render(); toast(`Moved ${count} part ${count === 1 ? 'entry' : 'entries'}.`);
+    const count = selected.size; selected.clear(); lastSelectedKey = null; resetFacets(); persist(); render(); toast(`Moved ${count} part ${count === 1 ? 'entry' : 'entries'}.`);
   }
   function updateSelectionControls() {
     const inputs = els.grid.querySelectorAll('[data-select]');
@@ -906,7 +1118,9 @@
     els.selectAll.textContent = allVisibleSelected ? 'Select none' : 'Select all';
     els.selectAll.setAttribute('aria-label', allVisibleSelected ? 'Select no visible parts' : 'Select all visible parts');
     const hasSelection = selected.size > 0;
-    els.selectionCount.textContent = selected.size;
+    const selectedPieceCount = state.inventory.reduce((count, item) => count + (selected.has(item.key) ? item.quantity : 0), 0);
+    els.selectionCount.textContent = selectedPieceCount;
+    els.updateSelected.disabled = mode === 'read' || !hasSelection;
     els.removeSelected.disabled = mode === 'read' || !hasSelection;
     els.clearSelection.disabled = !hasSelection;
     els.assignBag.disabled = !hasSelection;
@@ -952,7 +1166,11 @@
       toast(state.inventory.length ? 'There are no regular parts to export.' : 'Nothing to export.');
       return;
     }
-    const markdown = BrickMarkdownTransfer.serialize({ ...state, inventory });
+    const markdown = BrickMarkdownTransfer.serialize({
+      ...state,
+      inventory,
+      instructionsUrl: state.setId ? legoInstructionsUrl(state.setId) : '',
+    });
     const blob = new Blob([markdown], { type: 'text/markdown;charset=utf-8' });
     const link = Object.assign(document.createElement('a'), { href: URL.createObjectURL(blob), download: `${(state.setId || 'lego').replace(/[^\w.-]/g, '_')}.md` });
     link.click(); URL.revokeObjectURL(link.href); toast('Markdown exported.');
@@ -1123,37 +1341,58 @@
   }
   function missingListText(missing) {
     const groups = [{ id: '', name: 'Unsorted' }, ...state.bags];
-    const lines = [`Missing parts — Set ${state.setId || 'unnumbered set'}`, ''];
+    const setLabel = `Set ${state.setId || 'unnumbered set'}${state.setName ? ` — ${state.setName}` : ''}`;
+    const lines = [`Missing parts — ${setLabel}`, ''];
     for (const bag of groups) {
       const items = missing.filter((item) => (item.bagId || '') === bag.id);
       if (!items.length) continue;
       lines.push(bag.name);
       for (const item of items) {
         lines.push(`- ${item.name} (${partIdLabel(item.id)}${item.color ? `, ${item.color}` : ''}): missing ${item.missingQuantity} of ${item.quantity}`);
+        const image = partImageUrl(item);
+        if (image) lines.push(`  Photo: ${image}`);
       }
       lines.push('');
     }
     return lines.join('\n').trim();
   }
-  function printMissingParts() {
-    const missing = getMissingParts();
-    if (!missing.length) { toast('There are no confirmed missing parts to print.'); return; }
-    const groups = [{ id: '', name: 'Unsorted' }, ...state.bags]
-      .map((bag) => ({ ...bag, items: missing.filter((item) => (item.bagId || '') === bag.id) }))
-      .filter((bag) => bag.items.length);
-    const missingPieces = missing.reduce((sum, item) => sum + item.missingQuantity, 0);
-    els.printArea.innerHTML = `<header class="print-header"><h1>Missing parts — Set ${escapeHtml(state.setId || 'unnumbered set')}${state.setName ? ` — ${escapeHtml(state.setName)}` : ''}</h1><p>${missingPieces} missing pieces across ${missing.length} part types · printed ${new Date().toLocaleDateString('en-GB')}</p></header>${groups.map((bag) => `<section class="print-bag"><h2>${escapeHtml(bag.name)} · ${bag.items.reduce((sum, item) => sum + item.missingQuantity, 0)} missing</h2><table class="print-table"><thead><tr><th>Part</th><th>ID</th><th class="print-quantity">Missing</th></tr></thead><tbody>${bag.items.map((item) => `<tr><td><div class="print-part"><span class="print-no-image">▱</span>${isFallbackPartName(item) ? '' : `<span class="print-name">${escapeHtml(item.name)}</span>`}</div></td><td class="print-id">${escapeHtml(partIdLabel(item.id))}${item.color ? `<small>${escapeHtml(item.color)}</small>` : ''}</td><td class="print-quantity">× ${item.missingQuantity} of ${item.quantity}</td></tr>`).join('')}</tbody><tfoot><tr><td colspan="3" class="print-page-context">Set ${escapeHtml(state.setId || 'unnumbered set')} · ${escapeHtml(bag.name)}</td></tr></tfoot></table></section>`).join('')}`;
-    window.print();
+  async function missingPartImageFiles(missing) {
+    if (typeof File !== 'function' || typeof navigator.canShare !== 'function'
+      || !navigator.canShare({ files: [new File([], 'missing-part.jpg', { type: 'image/jpeg' })] })) {
+      return { files: [], failed: missing.length };
+    }
+    const results = await Promise.allSettled(missing.map(async (item, index) => {
+      const image = partImageUrl(item);
+      if (!image) return null;
+      const response = await fetch(image);
+      if (!response.ok) throw new Error(`Could not load the image for ${item.name}.`);
+      const blob = await response.blob();
+      if (!blob.type.startsWith('image/')) throw new Error(`The image for ${item.name} is not a supported image.`);
+      const extension = ({ 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' })[blob.type] || 'jpg';
+      const id = String(item.id).replace(/[^a-z\d_-]/gi, '-');
+      return new File([blob], `missing-${index + 1}-${id}.${extension}`, { type: blob.type });
+    }));
+    const files = results.flatMap((result) => result.status === 'fulfilled' && result.value ? [result.value] : []);
+    return {
+      files,
+      failed: missing.length - files.length,
+    };
   }
   async function shareMissingParts() {
     const missing = getMissingParts();
     if (!missing.length) { toast('There are no confirmed missing parts to share.'); return; }
-    const title = `Missing parts — Set ${state.setId || 'unnumbered set'}`;
+    const title = `Missing parts — Set ${state.setId || 'unnumbered set'}${state.setName ? ` — ${state.setName}` : ''}`;
     const text = missingListText(missing);
     try {
       if (navigator.share) {
-        await navigator.share({ title, text });
-        toast('Missing-parts list shared.');
+        const { files, failed } = await missingPartImageFiles(missing);
+        const shareData = { title, text };
+        const photosAttached = files.length > 0 && Boolean(navigator.canShare?.({ files }));
+        if (photosAttached) shareData.files = files;
+        await navigator.share(shareData);
+        toast(photosAttached
+          ? failed ? 'Missing-parts list shared; some photos could not be attached.' : 'Missing-parts list and photos shared.'
+          : 'Missing-parts list shared with photo links where available.');
       } else if (navigator.clipboard?.writeText) {
         await navigator.clipboard.writeText(text);
         toast('Missing-parts list copied to the clipboard.');
@@ -1170,6 +1409,9 @@
     const counted = getCountedQuantity(item) ?? 0;
     const missing = item.quantity - counted;
     const checked = item.countChecked === true;
+    card.classList.toggle('count-validated', checked);
+    card.classList.toggle('count-missing', checked && missing > 0);
+    card.classList.toggle('count-complete', checked && missing === 0);
     const progress = card.querySelector('.count-progress');
     progress.firstChild.nodeValue = String(counted);
     progress.classList.toggle('missing', missing > 0);
@@ -1181,6 +1423,15 @@
     validate.disabled = checked;
     validate.setAttribute('aria-label', `${checked ? 'Count validated' : 'Validate count'} for ${item.name}: ${missing} missing`);
     validate.title = checked ? 'Count validated' : 'Validate counted quantity';
+    if (action === 'validate') {
+      card.classList.remove('count-just-validated');
+      void card.offsetWidth;
+      card.classList.add('count-just-validated');
+      setTimeout(() => card.classList.remove('count-just-validated'), 850);
+    } else {
+      card.classList.remove('count-just-validated');
+    }
+    renderBagNavigation(true);
     persist();
     updateMissingSummary();
   }
@@ -1487,21 +1738,66 @@
   els.addBag.addEventListener('click', addBag);
   els.addPartButton.addEventListener('click', () => {
     els.addPartId.value = '';
+    els.addPartQuantity.value = '1';
+    els.addPartError.hidden = true;
+    els.addPartError.textContent = '';
+    updateAddPartPreview();
     els.addPartDialog.showModal();
     els.addPartId.focus();
   });
+  els.addPartId.addEventListener('input', () => {
+    els.addPartError.hidden = true;
+    updateAddPartPreview();
+  });
+  els.addPartQuantity.addEventListener('input', () => { els.addPartError.hidden = true; });
   els.cancelAddPart.addEventListener('click', () => els.addPartDialog.close());
   els.cancelAddPartAction.addEventListener('click', () => els.addPartDialog.close());
-  els.addPartForm.addEventListener('submit', (event) => {
+  els.addPartForm.addEventListener('submit', async (event) => {
     event.preventDefault();
+    const elementId = els.addPartId.value.trim();
+    const quantity = Number(els.addPartQuantity.value);
+    const shouldCheckApi = settings.provider === 'rebrickable' && Boolean(settings.apiKey.trim());
+    let focusElementId = false;
+    if (shouldCheckApi) {
+      addPartCheckInProgress = true;
+      els.addPartSubmit.disabled = true;
+      els.addPartSubmit.classList.add('is-loading');
+      els.addPartSubmitLabel.textContent = 'Checking…';
+      els.addPartId.disabled = true;
+      els.addPartQuantity.disabled = true;
+      els.cancelAddPart.disabled = true;
+      els.cancelAddPartAction.disabled = true;
+      els.addPartForm.setAttribute('aria-busy', 'true');
+    }
     try {
-      addPartByElementId(els.addPartId.value);
+      await validateElementIdWithRebrickable(elementId);
+      if (!els.addPartDialog.open) return;
+      addPartByElementId(elementId, quantity);
       els.addPartDialog.close();
     } catch (error) {
-      toast(error.message || 'Could not add that Element ID.');
-      els.addPartId.focus();
+      els.addPartError.textContent = error.message || 'Could not add that Element ID.';
+      els.addPartError.hidden = false;
+      focusElementId = true;
+    } finally {
+      addPartCheckInProgress = false;
+      els.addPartSubmit.disabled = false;
+      els.addPartSubmit.classList.remove('is-loading');
+      els.addPartSubmitLabel.textContent = 'Add part';
+      els.addPartId.disabled = false;
+      els.addPartQuantity.disabled = false;
+      els.cancelAddPart.disabled = false;
+      els.cancelAddPartAction.disabled = false;
+      els.addPartForm.removeAttribute('aria-busy');
+      if (focusElementId) els.addPartId.focus();
     }
   });
+  els.addPartDialog.addEventListener('cancel', (event) => {
+    if (addPartCheckInProgress) event.preventDefault();
+  });
+  els.updateSelected.addEventListener('click', openUpdateSelectedDialog);
+  els.cancelUpdateSelected.addEventListener('click', () => els.updateSelectedDialog.close());
+  els.cancelUpdateSelectedAction.addEventListener('click', () => els.updateSelectedDialog.close());
+  els.updateSelectedForm.addEventListener('submit', saveUpdatedQuantities);
   els.removeSelected.addEventListener('click', removeSelectedParts);
   els.modeToggle.addEventListener('change', () => {
     mode = mode === 'read' ? 'edit' : 'read';
@@ -1527,7 +1823,6 @@
     lastSelectedKey = null;
     render();
   });
-  els.printMissing.addEventListener('click', printMissingParts);
   els.shareMissing.addEventListener('click', shareMissingParts);
   els.bagList.addEventListener('click', (event) => {
     const del = event.target.closest('[data-delete-bag]');
@@ -1538,7 +1833,21 @@
       return;
     }
     const button = event.target.closest('[data-bag]');
-    if (button) { state.activeBag = button.dataset.bag; selected.clear(); lastSelectedKey = null; resetFacets(); render(); }
+    if (button) {
+      const bagId = button.dataset.bag;
+      const hasUnverifiedParts = mode === 'read'
+        && Boolean(BrickReading.getNextUnverifiedPart(inventoryForBag(bagId)));
+      if (hasUnverifiedParts) {
+        els.filter.value = '';
+        clearFinderCriteria();
+      }
+      state.activeBag = bagId;
+      selected.clear();
+      lastSelectedKey = null;
+      resetFacets();
+      render();
+      if (hasUnverifiedParts) scrollToNextBagPart();
+    }
   });
   els.bagList.addEventListener('input', (event) => {
     const nameElement = event.target.closest('[data-edit-bag]');
@@ -1602,6 +1911,12 @@
     render();
   });
   els.clearFacets.addEventListener('click', () => { resetFacets(); render(); });
+  els.emptyClearFilters.addEventListener('click', () => {
+    els.filter.value = '';
+    resetFacets();
+    clearFinderCriteria();
+    render();
+  });
   els.facetToggle.addEventListener('click', () => { facetsCollapsed = !facetsCollapsed; render(); });
   els.selectAll.addEventListener('click', () => {
     const inputs = [...els.grid.querySelectorAll('[data-select]')];
@@ -1631,8 +1946,13 @@
     if (fallback?.classList.contains('image-fallback')) fallback.hidden = false;
   }, true);
   document.addEventListener('keydown', (event) => {
+    if (mode !== 'edit' || event.target.closest?.('input, textarea, select, [contenteditable], dialog')) return;
+    if (event.key === 'Delete' && selected.size) {
+      event.preventDefault();
+      removeSelectedParts();
+      return;
+    }
     if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== 'a') return;
-    if (event.target.closest?.('input, textarea, select, [contenteditable]')) return;
     const inputs = [...els.grid.querySelectorAll('[data-select]')];
     if (!inputs.length) return;
     event.preventDefault();
@@ -1747,10 +2067,10 @@
   ];
   const finderDimensionsByKey = new Map(finderDimensions.map((dimension) => [dimension.key, dimension]));
   const syncFinderDimension = ({ input, slider, units, equivalent, max }) => {
-    if (input.value && Number.isFinite(Number(input.value))) {
-      input.value = String(Math.max(1, Math.min(max, Math.round(Number(input.value)))));
+    if (input.value !== '' && Number.isFinite(Number(input.value))) {
+      input.value = String(Math.max(0, Math.min(max, Math.round(Number(input.value)))));
     }
-    const value = Number(input.value || 1);
+    const value = Number(input.value || 0);
     slider.value = String(BrickPartFinder.valueToSlider(value, max));
     const progress = (Number(slider.value) - Number(slider.min)) / (Number(slider.max) - Number(slider.min));
     slider.style.setProperty('--finder-progress', `${progress * 100}%`);
@@ -1797,8 +2117,8 @@
     if (!button) return;
     const dimension = finderDimensionsByKey.get(button.dataset.finderStep);
     if (!dimension) return;
-    const currentValue = Number(dimension.input.value || 1);
-    const value = Math.max(1, Math.min(dimension.max, currentValue + Number(button.dataset.step)));
+    const currentValue = Number(dimension.input.value || 0);
+    const value = Math.max(0, Math.min(dimension.max, currentValue + Number(button.dataset.step)));
     if (value === currentValue && !dimension.input.value) return;
     dimension.input.value = String(value);
     syncFinderDimension(dimension);
@@ -1827,26 +2147,12 @@
     els.finderColorSection.hidden = true;
     els.finderPreview.querySelector('.finder-brick-drawing')?.setAttribute('aria-expanded', 'false');
   });
-  els.clearFinder.addEventListener('click', () => {
-    els.finderWidth.value = '';
-    els.finderLength.value = '';
-    els.finderHeight.value = '';
-    finderColorKey = '';
-    els.finderColorSection.hidden = true;
-    finderSurface = '';
-    finderGeometry = '';
-    finderFeatures.clear();
-    finderDimensions.forEach((dimension) => {
-      dimension.input.value = '';
-      syncFinderDimension(dimension);
-    });
-    render();
-  });
+  els.clearFinder.addEventListener('click', () => { clearFinderCriteria(); render(); });
   els.toggleFinder.addEventListener('click', () => {
     finderCollapsed = !finderCollapsed;
     els.finderContent.hidden = finderCollapsed;
-    els.toggleFinder.textContent = finderCollapsed ? 'Expand +' : 'Collapse −';
     els.toggleFinder.setAttribute('aria-expanded', String(!finderCollapsed));
+    els.toggleFinder.setAttribute('aria-label', finderCollapsed ? 'Expand part finder' : 'Collapse part finder');
   });
   els.sortDirection.addEventListener('click', () => {
     sortDirection = sortDirection === 'asc' ? 'desc' : 'asc';
@@ -1868,9 +2174,24 @@
     if (!els.partsZoom.closest('.parts-zoom').contains(event.target)) setZoomPickerOpen(false);
   });
   document.addEventListener('keydown', (event) => {
-    if (event.key !== 'Escape' || els.zoomToggle.getAttribute('aria-expanded') !== 'true') return;
-    setZoomPickerOpen(false);
-    els.zoomToggle.focus();
+    if (event.key !== 'Escape' || event.defaultPrevented) return;
+    if (els.zoomToggle.getAttribute('aria-expanded') === 'true') {
+      event.preventDefault();
+      setZoomPickerOpen(false);
+      els.zoomToggle.focus();
+      return;
+    }
+    if (document.querySelector('dialog[open]')) return;
+    if (document.body.classList.contains('print-preview')) {
+      event.preventDefault();
+      history.back();
+      return;
+    }
+    if (mode === 'edit') {
+      event.preventDefault();
+      els.modeToggle.checked = false;
+      els.modeToggle.dispatchEvent(new Event('change'));
+    }
   });
   els.assignBag.addEventListener('change', () => {
     if (els.assignBag.value !== '__create_bag__') return;

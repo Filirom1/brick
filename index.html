@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#c7352b">
+  <meta name="theme-color" content="#f8d13c">
   <meta name="description" content="Sort the parts in your LEGO sets into bags.">
   <title>Brick — LEGO sorting</title>
   <link rel="manifest" href="manifest.webmanifest">
@@ -37,6 +37,9 @@
             <label for="set-number">Set number</label>
             <input id="set-number" type="text" placeholder="e.g. 10297-1" autocomplete="off" spellcheck="false" role="combobox" aria-autocomplete="list" aria-controls="set-suggestions" aria-expanded="false" readonly>
             <button id="load-set" class="button button-primary editor-only" type="button"><span id="load-set-label">Load</span><span class="load-spinner" aria-hidden="true"></span><span data-load-arrow aria-hidden="true">→</span></button>
+            <div id="set-details" class="set-details" hidden>
+              <a id="set-instructions" class="button button-quiet" href="#" target="_blank" rel="noopener noreferrer" aria-label="Open LEGO building instructions PDF" title="Open LEGO building instructions PDF"><span id="set-name" class="set-details-name"></span><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M9 2h5v5M14 2 7 9"></path><path d="M12 9v4H3V4h4"></path></svg></a>
+            </div>
           </div>
           <div id="set-suggestions" class="set-suggestions" role="listbox" aria-label="Set suggestions" hidden></div>
         </div>
@@ -63,9 +66,9 @@
 
       <section class="parts-panel">
         <div class="parts-toolbar">
-          <div class="parts-title"><div><p class="eyebrow">INVENTORY</p><h2 id="parts-heading">Parts</h2></div><span id="parts-count" class="count-pill">0 parts</span></div>
+          <div class="parts-title"><div><p class="eyebrow">INVENTORY</p><div class="parts-heading-line"><h2 id="parts-heading">Parts</h2><span id="parts-count" class="count-pill">0 parts</span></div></div></div>
           <div class="toolbar-controls">
-            <label class="search-input"><span aria-hidden="true">⌕</span><input id="filter-input" type="search" placeholder="Search parts…" aria-label="Search parts"></label>
+            <label class="search-input"><span aria-hidden="true">⌕</span><input id="filter-input" type="search" placeholder="Search name, color, or Element ID…" aria-label="Search parts by name, color, or Element ID"></label>
             <div class="sort-controls">
               <select id="sort-select" aria-label="Sort parts">
                 <option value="name">Name</option>
@@ -102,8 +105,7 @@
         <div class="reading-actions">
           <p id="missing-summary" class="reading-summary" role="status" aria-live="polite"></p>
           <div class="reading-action-buttons">
-            <button id="print-missing-button" class="button button-quiet" type="button">Print missing list</button>
-            <button id="share-missing-button" class="button button-primary" type="button">Share missing list</button>
+            <button id="share-missing-button" class="button button-primary" type="button"><svg class="share-icon" viewBox="0 0 16 16" aria-hidden="true"><circle cx="12" cy="3" r="2"></circle><circle cx="4" cy="8" r="2"></circle><circle cx="12" cy="13" r="2"></circle><path d="m5.8 7 4.4-2.8m-4.4 5.6 4.4 2.8"></path></svg>Share missing list</button>
           </div>
         </div>
         <div id="selection-bar" class="selection-bar editor-only" hidden>
@@ -116,33 +118,34 @@
           </div>
           <div class="selection-actions">
             <button id="add-part-button" class="button button-quiet edit-action-button" type="button"><span class="action-icon" aria-hidden="true">+</span>Add</button>
+            <button id="update-selected" class="button button-quiet edit-action-button" type="button" disabled><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 11.5V13h1.5L12.8 4.7l-1.5-1.5L3 11.5Z"></path><path d="m10.5 5.5 1.5 1.5M3 15h10"></path></svg>Update selected</button>
             <button id="remove-selected" class="button button-quiet edit-action-button" type="button" disabled><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 4.5h11M6 4.5V3h4v1.5m2.5 0-.6 9h-5.8l-.6-9M6.5 7v4m3-4v4"></path></svg>Remove selected</button>
           </div>
         </div>
         <section class="part-finder" aria-label="Find parts by dimensions and color">
           <div class="part-finder-heading">
-            <div><strong>Part finder</strong><span>Dimension limits adapt to the pieces in this set. Use +/− or enter a value; sliders give small sizes more precision. Click the piece for colors.</span></div>
+            <div><strong>Part finder</strong><span>Dimension limits adapt to the pieces in this set. Use +/− or enter a value; sliders give small sizes more precision. 0 means no dimension filter. Click the piece for colors.</span></div>
             <div class="part-finder-actions">
-              <button id="toggle-part-finder" class="text-button" type="button" aria-expanded="false" aria-controls="part-finder-content">Expand +</button>
-              <button id="clear-part-finder" class="text-button" type="button" hidden>Clear</button>
+              <button id="clear-part-finder" class="text-button" type="button" aria-label="Clear Part Finder" title="Clear Part Finder" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 7 10 10M17 7 7 17"></path></svg></button>
+              <button id="toggle-part-finder" class="expand-icon-button" type="button" aria-label="Expand part finder" aria-expanded="false" aria-controls="part-finder-content"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"></path></svg></button>
             </div>
           </div>
           <div id="part-finder-content" hidden>
           <div id="finder-controls" class="part-finder-controls">
             <div class="finder-dimension-control">
-              <div class="finder-dimension-heading"><div class="finder-dimension-title"><label for="finder-width">Width</label><small>STUDS</small></div><div class="finder-value-stepper"><button type="button" data-finder-step="width" data-step="-1" aria-label="Decrease width">−</button><input id="finder-width" type="number" min="1" max="99" step="1" inputmode="numeric" placeholder="1"><button type="button" data-finder-step="width" data-step="1" aria-label="Increase width">+</button></div></div>
+              <div class="finder-dimension-heading"><div class="finder-dimension-title"><label for="finder-width">Width</label><small>STUDS</small></div><div class="finder-value-stepper"><button type="button" data-finder-step="width" data-step="-1" aria-label="Decrease width">−</button><input id="finder-width" type="number" min="0" max="99" step="1" inputmode="numeric" value="0"><button type="button" data-finder-step="width" data-step="1" aria-label="Increase width">+</button></div></div>
               <input id="finder-width-slider" class="finder-dimension-slider" type="range" min="0" max="100" value="0" aria-label="Adjust width in studs on a logarithmic scale">
-              <div class="finder-slider-limits"><span>1</span><span data-finder-limit="width">99</span></div>
+              <div class="finder-slider-limits"><span>0</span><span data-finder-limit="width">99</span></div>
             </div>
             <div class="finder-dimension-control">
-              <div class="finder-dimension-heading"><div class="finder-dimension-title"><label for="finder-length">Length</label><small>STUDS</small></div><div class="finder-value-stepper"><button type="button" data-finder-step="length" data-step="-1" aria-label="Decrease length">−</button><input id="finder-length" type="number" min="1" max="99" step="1" inputmode="numeric" placeholder="1"><button type="button" data-finder-step="length" data-step="1" aria-label="Increase length">+</button></div></div>
+              <div class="finder-dimension-heading"><div class="finder-dimension-title"><label for="finder-length">Length</label><small>STUDS</small></div><div class="finder-value-stepper"><button type="button" data-finder-step="length" data-step="-1" aria-label="Decrease length">−</button><input id="finder-length" type="number" min="0" max="99" step="1" inputmode="numeric" value="0"><button type="button" data-finder-step="length" data-step="1" aria-label="Increase length">+</button></div></div>
               <input id="finder-length-slider" class="finder-dimension-slider" type="range" min="0" max="100" value="0" aria-label="Adjust length in studs on a logarithmic scale">
-              <div class="finder-slider-limits"><span>1</span><span data-finder-limit="length">99</span></div>
+              <div class="finder-slider-limits"><span>0</span><span data-finder-limit="length">99</span></div>
             </div>
             <div class="finder-dimension-control">
-              <div class="finder-dimension-heading"><div class="finder-dimension-title"><label for="finder-height">Height</label><small>PLATES · <span id="finder-height-brick-equivalent">1/3 brick</span></small></div><div class="finder-value-stepper"><button type="button" data-finder-step="height" data-step="-1" aria-label="Decrease height">−</button><input id="finder-height" type="number" min="1" max="99" step="1" inputmode="numeric" placeholder="1"><button type="button" data-finder-step="height" data-step="1" aria-label="Increase height">+</button></div></div>
+              <div class="finder-dimension-heading"><div class="finder-dimension-title"><label for="finder-height">Height</label><small>PLATES · <span id="finder-height-brick-equivalent">0 brick</span></small></div><div class="finder-value-stepper"><button type="button" data-finder-step="height" data-step="-1" aria-label="Decrease height">−</button><input id="finder-height" type="number" min="0" max="99" step="1" inputmode="numeric" value="0"><button type="button" data-finder-step="height" data-step="1" aria-label="Increase height">+</button></div></div>
               <input id="finder-height-slider" class="finder-dimension-slider" type="range" min="0" max="100" value="0" aria-label="Adjust height in plates on a logarithmic scale">
-              <div class="finder-slider-limits"><span>1 plate</span><span data-finder-limit="height">99 plates</span></div>
+              <div class="finder-slider-limits"><span>0 plates</span><span data-finder-limit="height">99 plates</span></div>
             </div>
           </div>
           <div id="finder-filter-controls" class="finder-filter-controls">
@@ -197,7 +200,7 @@
           </div>
         </section>
         <section id="facet-panel" class="facet-panel" aria-label="Filter facets" hidden>
-          <div class="facet-heading"><div><strong>Facets</strong><span>Multi-select within a group · counts = pieces</span></div><div class="facet-heading-actions"><button id="clear-facets" class="text-button" type="button" hidden>Clear facets</button><button id="toggle-facets" class="text-button" type="button" aria-expanded="false" aria-controls="facets-content">Expand +</button></div></div>
+          <div class="facet-heading"><div><strong>Facets</strong><span>Multi-select within a group · counts = pieces</span></div><div class="facet-heading-actions"><button id="clear-facets" class="text-button" type="button" aria-label="Clear facets" title="Clear facets" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 7 10 10M17 7 7 17"></path></svg></button><button id="toggle-facets" class="expand-icon-button" type="button" aria-expanded="false" aria-label="Expand facets" aria-controls="facets-content"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"></path></svg></button></div></div>
           <div id="facets-content" class="facets-grid">
             <section class="facet-group" id="color-facet-group"><h3>Color</h3><div id="color-facets" class="facet-options"></div></section>
             <section class="facet-group" id="size-facet-group"><h3>Size</h3><div id="size-facets" class="facet-options"></div></section>
@@ -210,6 +213,7 @@
           <div class="empty-illustration" aria-hidden="true"><span>▱</span><i>✦</i></div>
           <h3 id="empty-state-title">Ready to sort?</h3>
           <p id="empty-state-text">Choose Edit inventory to load a set or import a Markdown file.</p>
+          <button id="empty-clear-filters" class="button button-quiet" type="button" hidden>Clear search and filters</button>
         </div>
         <div id="loading-state" class="loading-state" hidden><span class="spinner"></span><span>Loading parts…</span></div>
       </section>
@@ -241,10 +245,31 @@
   <dialog id="add-part-dialog" class="settings-dialog">
     <form id="add-part-form">
       <div class="dialog-heading"><div><p class="eyebrow">EDIT INVENTORY</p><h2>Add a part</h2></div><button id="cancel-add-part" class="icon-button" type="button" aria-label="Close">×</button></div>
-      <p class="dialog-intro">Enter an Element ID. If it is already in the inventory, its quantity increases by one.</p>
-      <label class="field-label" for="add-part-id">Element ID</label>
-      <input id="add-part-id" type="text" inputmode="numeric" pattern="[0-9]+" placeholder="e.g. 3001" autocomplete="off" required>
-      <div class="dialog-actions"><button id="cancel-add-part-action" class="button button-quiet" type="button">Cancel</button><button class="button button-primary" type="submit">Add part</button></div>
+      <p class="dialog-intro">Enter an Element ID and quantity. If it is already in the inventory, the quantity you enter is added to it.</p>
+      <div class="add-part-layout">
+        <div class="add-part-fields">
+          <label class="field-label" for="add-part-id">Element ID</label>
+          <input id="add-part-id" type="text" inputmode="numeric" pattern="[0-9]+" placeholder="e.g. 3001" autocomplete="off" required>
+          <label class="field-label" for="add-part-quantity">Quantity</label>
+          <input id="add-part-quantity" type="number" min="1" step="1" inputmode="numeric" value="1" required>
+        </div>
+        <div id="add-part-preview" class="add-part-preview" aria-label="Part image preview">
+          <div class="add-part-preview-image">
+            <img id="add-part-preview-image" alt="" hidden>
+            <span id="add-part-preview-placeholder">▱</span>
+          </div>
+        </div>
+      </div>
+      <p id="add-part-error" class="add-part-error" role="alert" hidden></p>
+      <div class="dialog-actions"><button id="cancel-add-part-action" class="button button-quiet" type="button">Cancel</button><button id="add-part-submit" class="button button-primary" type="submit"><span id="add-part-submit-label">Add part</span><span class="load-spinner" aria-hidden="true"></span></button></div>
+    </form>
+  </dialog>
+  <dialog id="update-selected-dialog" class="settings-dialog update-selected-dialog">
+    <form id="update-selected-form">
+      <div class="dialog-heading"><div><p class="eyebrow">EDIT INVENTORY</p><h2>Update selected quantities</h2></div><button id="cancel-update-selected" class="icon-button" type="button" aria-label="Close">×</button></div>
+      <p class="dialog-intro">Set the quantity for each selected part. Use Remove selected to delete an entry.</p>
+      <div id="update-selected-fields" class="update-selected-fields"></div>
+      <div class="dialog-actions"><button class="button button-quiet" type="button" id="cancel-update-selected-action">Cancel</button><button class="button button-primary" type="submit">Save quantities</button></div>
     </form>
   </dialog>
   <dialog id="qr-import-dialog" class="qr-import-dialog">
