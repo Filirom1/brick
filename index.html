@@ -261,6 +261,22 @@
       <div class="dialog-actions"><button class="button button-quiet" value="cancel">Cancel</button><button id="save-settings" class="button button-primary" value="save">Save</button></div>
     </form>
   </dialog>
+  <dialog id="set-reset-dialog" class="settings-dialog">
+    <div class="dialog-heading"><div><p class="eyebrow">CHANGE SET</p><h2>Load a different set?</h2></div></div>
+    <p id="set-reset-warning" class="dialog-intro"></p>
+    <div class="dialog-actions"><button id="cancel-set-reset" class="button button-quiet" type="button">Cancel</button><button id="confirm-set-reset" class="button button-primary" type="button">Load set</button></div>
+  </dialog>
+  <dialog id="inventory-reconcile-dialog" class="settings-dialog inventory-reconcile-dialog">
+    <div class="dialog-heading"><div><p class="eyebrow">SAME SET</p><h2>Inventory differences</h2></div><button id="close-inventory-reconcile" class="icon-button" type="button" aria-label="Keep local inventory">×</button></div>
+    <p id="inventory-reconcile-intro" class="dialog-intro"></p>
+    <div class="inventory-reconcile-tools"><p class="inventory-reconcile-help">Select the rows where you want to use the official quantity. Unselected rows keep your local version.</p><button id="toggle-inventory-reconcile-selection" class="text-button inventory-reconcile-select-toggle" type="button">Select all</button></div>
+    <div id="inventory-reconcile-list" class="inventory-reconcile-list" role="group" aria-label="Differences between local and official inventory"></div>
+    <div class="dialog-actions inventory-reconcile-actions">
+      <button id="keep-local-inventory" class="button button-quiet" type="button">Keep local</button>
+      <button id="reset-to-official-inventory" class="button button-quiet" type="button">Reset to official</button>
+      <button id="apply-inventory-reconcile" class="button button-primary" type="button" disabled>Apply selected</button>
+    </div>
+  </dialog>
   <dialog id="add-choice-dialog" class="settings-dialog add-choice-dialog">
     <div class="dialog-heading"><div><p class="eyebrow">EDIT INVENTORY</p><h2>Add parts</h2></div><button id="close-add-choice" class="icon-button" type="button" aria-label="Close">×</button></div>
     <p class="dialog-intro">Choose how you want to add parts to this inventory.</p>

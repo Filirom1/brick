@@ -1,6 +1,13 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { addByElementId, setQuantityByKey, removeByKeys, applyToApiInventory } = require('../inventory-edits.js');
+const {
+  addByElementId,
+  setQuantityByKey,
+  removeByKeys,
+  applyToApiInventory,
+  getInventoryDifferences,
+  reconcileInventory,
+} = require('../inventory-edits.js');
 
 function part(id, quantity, options = {}) {
   return {
@@ -110,6 +117,40 @@ test('same-set API reloads preserve local quantities, additions, deletions, and 
   assert.equal(reloaded.find((item) => item.id === '3001').bagId, 'bag-a');
   assert.equal(reloaded.some((item) => item.id === '3002'), false);
   assert.equal(reloaded.find((item) => item.id === '4000').quantity, 2);
+});
+
+test('inventory differences show official additions, removals, and quantity changes', () => {
+  const differences = getInventoryDifferences(
+    [part('3001', 4), part('3002', 2), part('3004', 1)],
+    [part('3001', 2), part('3003', 3)],
+  );
+  assert.deepEqual(differences.map(({ key, localQuantity, officialQuantity, difference }) => ({
+    key,
+    localQuantity,
+    officialQuantity,
+    difference,
+  })), [
+    { key: '3001::', localQuantity: 2, officialQuantity: 4, difference: 2 },
+    { key: '3002::', localQuantity: 0, officialQuantity: 2, difference: 2 },
+    { key: '3004::', localQuantity: 0, officialQuantity: 1, difference: 1 },
+    { key: '3003::', localQuantity: 3, officialQuantity: 0, difference: -3 },
+  ]);
+});
+
+test('reconciliation applies only selected official changes and persists the resulting local inventory', () => {
+  const official = [part('3001', 3), part('3002', 2)];
+  const local = [part('3001', 4, { bagId: 'bag-a' }), part('4000', 2)];
+  const result = reconcileInventory(official, local, [{ id: 'bag-a' }], new Set(['3001::']));
+
+  assert.deepEqual(result.inventory.map(({ id, quantity, bagId }) => ({ id, quantity, bagId })), [
+    { id: '3001', quantity: 3, bagId: 'bag-a' },
+    { id: '4000', quantity: 2, bagId: '' },
+  ]);
+  const reloaded = applyToApiInventory(official, result.inventory, [{ id: 'bag-a' }], result.edits);
+  assert.deepEqual(reloaded.map(({ id, quantity, bagId }) => ({ id, quantity, bagId })), [
+    { id: '3001', quantity: 3, bagId: 'bag-a' },
+    { id: '4000', quantity: 2, bagId: '' },
+  ]);
 });
 
 test('re-adding a deleted ID restores it as one manual part', () => {

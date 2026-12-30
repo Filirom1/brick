@@ -156,7 +156,83 @@
     return inventory;
   }
 
-  const api = { addByElementId, setQuantityByKey, removeByKeys, applyToApiInventory };
+  function getInventoryDifferences(officialInventory, localInventory) {
+    const officialByKey = new Map(officialInventory.map((item) => [item.key, item]));
+    const localByKey = new Map(localInventory.map((item) => [item.key, item]));
+    const keys = new Set([...officialByKey.keys(), ...localByKey.keys()]);
+    return [...keys].flatMap((key) => {
+      const official = officialByKey.get(key);
+      const local = localByKey.get(key);
+      const officialQuantity = official?.quantity || 0;
+      const localQuantity = local?.quantity || 0;
+      if (officialQuantity === localQuantity) return [];
+      return [{
+        key,
+        item: cloneItem(official || local),
+        officialQuantity,
+        localQuantity,
+        difference: officialQuantity - localQuantity,
+      }];
+    });
+  }
+
+  function reconcileInventory(officialInventory, localInventory, bags, selectedKeys) {
+    const officialByKey = new Map(officialInventory.map((item) => [item.key, item]));
+    const localByKey = new Map(localInventory.map((item) => [item.key, item]));
+    const bagIds = new Set(bags.map((bag) => bag.id));
+    const keys = new Set([...officialByKey.keys(), ...localByKey.keys()]);
+    const selected = selectedKeys instanceof Set ? selectedKeys : new Set(selectedKeys);
+    const inventory = [];
+
+    for (const key of keys) {
+      const official = officialByKey.get(key);
+      const local = localByKey.get(key);
+      let item;
+      if (selected.has(key)) {
+        if (official) item = cloneItem(official);
+      } else if (official && local && official.quantity === local.quantity) {
+        item = cloneItem(official);
+      } else if (local) {
+        item = cloneItem(local);
+      }
+      if (!item) continue;
+      item.bagId = local?.bagId && bagIds.has(local.bagId) ? local.bagId : '';
+      inventory.push(item);
+    }
+
+    const edits = {};
+    const inventoryByKey = new Map(inventory.map((item) => [item.key, item]));
+    for (const official of officialInventory) {
+      const local = inventoryByKey.get(official.key);
+      if (!local) {
+        edits[official.key] = {
+          deleted: true,
+          quantityDelta: 0,
+          quantityOverride: null,
+          item: cloneItem(official),
+        };
+      } else if (local.quantity !== official.quantity) {
+        edits[official.key] = {
+          deleted: false,
+          quantityDelta: 0,
+          quantityOverride: local.quantity,
+          item: cloneItem(local),
+        };
+      }
+    }
+    for (const local of inventory) {
+      if (officialByKey.has(local.key)) continue;
+      edits[local.key] = {
+        deleted: false,
+        quantityDelta: 0,
+        quantityOverride: local.quantity,
+        item: cloneItem(local),
+      };
+    }
+    return { inventory, edits };
+  }
+
+  const api = { addByElementId, setQuantityByKey, removeByKeys, applyToApiInventory, getInventoryDifferences, reconcileInventory };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   root.BrickInventoryEdits = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

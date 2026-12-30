@@ -28,6 +28,7 @@
     toggleFinder: $('toggle-part-finder'), finderContent: $('part-finder-content'),
     assignBag: $('assign-bag'), assign: $('assign-button'), clearSelection: $('clear-selection'), settingsButton: $('settings-button'),
     settingsDialog: $('settings-dialog'), settingsForm: $('settings-form'), provider: $('api-provider'), apiKey: $('api-key'), apiUrl: $('api-url'),
+    setResetDialog: $('set-reset-dialog'), inventoryReconcileDialog: $('inventory-reconcile-dialog'),
     customToken: $('custom-token'), rebrickableFields: $('rebrickable-fields'), customFields: $('custom-fields'), exportButton: $('export-button'),
     importButton: $('import-button'), importFile: $('import-file'), importQrButton: $('import-qr-button'), qrDialog: $('qr-import-dialog'), qrVideo: $('qr-video'), qrStatus: $('qr-scan-status'), qrTransferStatus: $('qr-transfer-status'), qrTransferStatusTitle: $('qr-transfer-status-title'), qrTransferStatusDetail: $('qr-transfer-status-detail'), qrImage: $('qr-image-file'), printButton: $('print-button'), printArea: $('print-area'), toast: $('toast'),
   };
@@ -952,6 +953,104 @@
     if (typeof details.name !== 'string') throw new Error('Set details response did not include a name.');
     return details.name;
   }
+  function confirmSetReset(setId) {
+    $('set-reset-warning').textContent = `Loading set ${setId} will replace the current inventory, local quantity changes, added or removed parts, and bags.`;
+    return new Promise((resolve) => {
+      const cancel = $('cancel-set-reset');
+      const confirm = $('confirm-set-reset');
+      let accepted = false;
+      const close = (value) => {
+        accepted = value;
+        els.setResetDialog.close();
+      };
+      const onCancel = (event) => {
+        event.preventDefault();
+        close(false);
+      };
+      const onClose = () => {
+        cancel.removeEventListener('click', cancelClick);
+        confirm.removeEventListener('click', confirmClick);
+        els.setResetDialog.removeEventListener('cancel', onCancel);
+        resolve(accepted);
+      };
+      const cancelClick = () => close(false);
+      const confirmClick = () => close(true);
+      cancel.addEventListener('click', cancelClick);
+      confirm.addEventListener('click', confirmClick);
+      els.setResetDialog.addEventListener('cancel', onCancel);
+      els.setResetDialog.addEventListener('close', onClose, { once: true });
+      els.setResetDialog.showModal();
+    });
+  }
+  function openInventoryReconciliation(setId, differences) {
+    const dialog = els.inventoryReconcileDialog;
+    const list = $('inventory-reconcile-list');
+    const applyButton = $('apply-inventory-reconcile');
+    $('inventory-reconcile-intro').textContent = `${differences.length} part entries differ between your local inventory and the official inventory for set ${setId}.`;
+    list.innerHTML = differences.map(({ key, item, localQuantity, officialQuantity, difference }) => {
+      const image = partImageUrl(item);
+      const change = difference > 0 ? `+${difference}` : `−${Math.abs(difference)}`;
+      const deltaClass = difference > 0 ? 'positive' : 'negative';
+      const details = [partIdLabel(item.id), item.color].filter(Boolean).join(' · ');
+      return `<label class="inventory-reconcile-row">
+        <input type="checkbox" data-reconcile-key="${escapeHtml(key)}" aria-label="Use official inventory for ${escapeHtml(item.name)}">
+        <span class="inventory-reconcile-image">${image ? `<img src="${escapeHtml(image)}" alt="" loading="lazy" onerror="this.hidden=true;this.nextElementSibling.hidden=false">` : ''}<span ${image ? 'hidden' : ''} aria-hidden="true">▱</span></span>
+        <span class="inventory-reconcile-part"><strong>${escapeHtml(item.name)}</strong><small>${escapeHtml(details)}</small></span>
+        <span class="inventory-reconcile-quantities"><span>Local<strong>× ${localQuantity}</strong></span><span aria-hidden="true">→</span><span>Official<strong>× ${officialQuantity}</strong></span></span>
+        <span class="inventory-reconcile-delta ${deltaClass}">${change}</span>
+      </label>`;
+    }).join('');
+    applyButton.disabled = true;
+    return new Promise((resolve) => {
+      let result = { action: 'keep' };
+      const keepButton = $('keep-local-inventory');
+      const closeButton = $('close-inventory-reconcile');
+      const resetButton = $('reset-to-official-inventory');
+      const selectionToggle = $('toggle-inventory-reconcile-selection');
+      const updateSelectionControls = () => {
+        const inputs = [...list.querySelectorAll('input[type="checkbox"]')];
+        const checkedCount = inputs.filter((input) => input.checked).length;
+        applyButton.disabled = checkedCount === 0;
+        selectionToggle.textContent = checkedCount === inputs.length ? 'Select none' : 'Select all';
+        selectionToggle.disabled = inputs.length === 0;
+      };
+      const toggleSelection = () => {
+        const inputs = [...list.querySelectorAll('input[type="checkbox"]')];
+        const selectAll = inputs.some((input) => !input.checked);
+        for (const input of inputs) input.checked = selectAll;
+        updateSelectionControls();
+      };
+      const keep = () => dialog.close();
+      const reset = () => {
+        result = { action: 'reset' };
+        dialog.close();
+      };
+      const apply = () => {
+        const keys = [...list.querySelectorAll('input[type="checkbox"]:checked')].map((input) => input.dataset.reconcileKey);
+        if (!keys.length) return;
+        result = { action: 'reconcile', keys };
+        dialog.close();
+      };
+      const onClose = () => {
+        keepButton.removeEventListener('click', keep);
+        closeButton.removeEventListener('click', keep);
+        resetButton.removeEventListener('click', reset);
+        applyButton.removeEventListener('click', apply);
+        selectionToggle.removeEventListener('click', toggleSelection);
+        list.removeEventListener('change', updateSelectionControls);
+        resolve(result);
+      };
+      keepButton.addEventListener('click', keep);
+      closeButton.addEventListener('click', keep);
+      resetButton.addEventListener('click', reset);
+      applyButton.addEventListener('click', apply);
+      selectionToggle.addEventListener('click', toggleSelection);
+      list.addEventListener('change', updateSelectionControls);
+      updateSelectionControls();
+      dialog.addEventListener('close', onClose, { once: true });
+      dialog.showModal();
+    });
+  }
   function hasConfiguredInventorySource() {
     return settings.provider === 'rebrickable'
       ? Boolean(settings.apiKey.trim())
@@ -994,6 +1093,13 @@
     closeSetSuggestions();
     const setId = els.setNumber.value.trim();
     if (!setId) { toast('Enter a set number.'); els.setNumber.focus(); return; }
+    const sameSet = state.setId === setId;
+    if (!sameSet && (state.setId || state.inventory.length || state.bags.length)) {
+      if (!await confirmSetReset(setId)) {
+        els.setNumber.value = state.setId;
+        return;
+      }
+    }
     els.loadSet.disabled = true;
     els.loadSet.classList.add('is-loading');
     els.loadSet.setAttribute('aria-busy', 'true');
@@ -1012,12 +1118,31 @@
       const nameWarning = nameResult.status === 'rejected'
         ? `Set name unavailable: ${nameResult.reason?.message || 'check the API connection.'}`
         : '';
-      const sameSet = state.setId === setId;
       const bags = sameSet ? state.bags : [];
-      const manualInventoryEdits = sameSet ? state.manualInventoryEdits || {} : {};
-      const inventory = sameSet
-        ? BrickInventoryEdits.applyToApiInventory(apiInventory, state.inventory, bags, manualInventoryEdits)
-        : apiInventory;
+      let manualInventoryEdits = sameSet ? state.manualInventoryEdits || {} : {};
+      let inventory = apiInventory;
+      if (sameSet) {
+        const differences = BrickInventoryEdits.getInventoryDifferences(apiInventory, state.inventory);
+        if (differences.length) {
+          const choice = await openInventoryReconciliation(setId, differences);
+          if (choice.action === 'keep') return;
+          if (choice.action === 'reset') {
+            manualInventoryEdits = {};
+            inventory = BrickInventoryEdits.applyToApiInventory(apiInventory, state.inventory, bags, {});
+          } else {
+            const reconciled = BrickInventoryEdits.reconcileInventory(
+              apiInventory,
+              state.inventory,
+              bags,
+              choice.keys,
+            );
+            inventory = reconciled.inventory;
+            manualInventoryEdits = reconciled.edits;
+          }
+        } else {
+          inventory = BrickInventoryEdits.applyToApiInventory(apiInventory, state.inventory, bags, manualInventoryEdits);
+        }
+      }
       state = {
         setId,
         setName: setName || (sameSet ? state.setName : ''),
