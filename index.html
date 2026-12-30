@@ -277,6 +277,18 @@
       <button id="apply-inventory-reconcile" class="button button-primary" type="button" disabled>Apply selected</button>
     </div>
   </dialog>
+  <dialog id="set-celebration-dialog" class="settings-dialog set-celebration-dialog" aria-labelledby="set-celebration-title">
+    <div id="set-celebration-confetti" class="set-celebration-confetti" aria-hidden="true"></div>
+    <div class="set-celebration-content">
+      <button id="close-set-celebration" class="icon-button set-celebration-close" type="button" aria-label="Close celebration">×</button>
+      <div class="set-celebration-trophy" aria-hidden="true">★</div>
+      <h2 id="set-celebration-title">SET COMPLETE!</h2>
+      <p id="set-celebration-message" class="set-celebration-message"></p>
+      <div class="set-celebration-actions">
+        <button id="share-set-celebration" class="button button-primary set-celebration-share" type="button"><svg class="share-icon" viewBox="0 0 16 16" aria-hidden="true"><circle cx="12" cy="3" r="2"></circle><circle cx="4" cy="8" r="2"></circle><circle cx="12" cy="13" r="2"></circle><path d="m5.8 7 4.4-2.8m-4.4 5.6 4.4 2.8"></path></svg>Share completion</button>
+      </div>
+    </div>
+  </dialog>
   <dialog id="add-choice-dialog" class="settings-dialog add-choice-dialog">
     <div class="dialog-heading"><div><p class="eyebrow">EDIT INVENTORY</p><h2>Add parts</h2></div><button id="close-add-choice" class="icon-button" type="button" aria-label="Close">×</button></div>
     <p class="dialog-intro">Choose how you want to add parts to this inventory.</p>

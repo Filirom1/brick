@@ -397,3 +397,25 @@ body.print-preview .print-qr-page .print-qr-link a{border-color:var(--accent-hov
 .inventory-reconcile-delta.negative{background:#fbefed;color:#a32b23}
 .inventory-reconcile-actions{flex-wrap:wrap;margin-top:8px}
 @media(max-width:600px){.inventory-reconcile-dialog{padding:18px}.inventory-reconcile-row{grid-template-columns:18px 40px minmax(0,1fr);gap:7px}.inventory-reconcile-image{width:38px;height:38px}.inventory-reconcile-part strong{white-space:normal}.inventory-reconcile-quantities{grid-column:3;justify-content:flex-start}.inventory-reconcile-delta{grid-column:3;justify-self:start}.inventory-reconcile-actions{justify-content:stretch}.inventory-reconcile-actions .button{flex:1 1 auto;padding-inline:9px;font-size:11px}}
+.bag-celebration-overlay{position:fixed;inset:0;z-index:20;display:grid;place-items:start center;overflow:hidden;padding:8vh 14px 0;pointer-events:none;background:radial-gradient(ellipse at center top,#65a96b66,#527b5c12 65%,transparent);animation:bag-celebration-wash 2.7s ease-out forwards}
+.bag-celebration-message{z-index:1;padding:12px 20px;border:1px solid #fff9;border-radius:12px;background:#315d3beF;color:#fff;box-shadow:0 10px 35px #173a2055;font:700 clamp(17px,4vw,25px) 'Space Grotesk',sans-serif;text-align:center;text-shadow:0 2px 6px #173a2080;animation:bag-celebration-pop .45s cubic-bezier(.2,1.5,.4,1) both}
+.celebration-confetti-piece{position:absolute;top:-18px;left:var(--confetti-x);width:9px;height:15px;border-radius:2px;background:var(--confetti-color);opacity:0;box-shadow:0 1px 2px #0002;animation:celebration-confetti-fall var(--confetti-duration) cubic-bezier(.25,.65,.55,1) var(--confetti-delay) forwards}
+@keyframes bag-celebration-wash{0%{opacity:0}12%{opacity:1}75%{opacity:.9}100%{opacity:0}}
+@keyframes bag-celebration-pop{0%{transform:translateY(-16px) scale(.7);opacity:0}100%{transform:translateY(0) scale(1);opacity:1}}
+@keyframes celebration-confetti-fall{0%{transform:translate3d(0,-8vh,0) rotate(0);opacity:0}12%{opacity:1}100%{transform:translate3d(var(--confetti-drift),110vh,0) rotate(var(--confetti-rotation));opacity:0}}
+.set-celebration-dialog{position:fixed;inset:0;width:100vw;height:100vh;height:100dvh;max-width:none;max-height:none;margin:0;padding:24px;overflow:hidden;border:0;border-radius:0;background:radial-gradient(ellipse at 50% 42%,#234f36 0,#142b25 56%,#101820 100%);color:#fff}
+.set-celebration-dialog::backdrop{background:#101820ed}
+.set-celebration-confetti{position:absolute;inset:0;overflow:hidden;pointer-events:none}
+.set-celebration-content{position:relative;z-index:1;display:flex;min-height:100%;flex-direction:column;align-items:center;justify-content:center;text-align:center;animation:set-celebration-enter .65s cubic-bezier(.2,1.35,.4,1) both}
+.set-celebration-trophy{display:grid;width:82px;height:82px;place-items:center;margin-bottom:12px;border:2px solid #ffe27a;border-radius:24px;background:linear-gradient(145deg,#ffe27a,#ed9b2e);box-shadow:0 0 45px #ffd43b80;color:#7a4918;font-size:52px;animation:set-celebration-trophy .9s ease-in-out infinite alternate}
+.set-celebration-content h2{margin:0;color:#fff;font:700 clamp(40px,10vw,76px)/1 'Space Grotesk',sans-serif;letter-spacing:-3px;text-shadow:0 5px 25px #0008}
+.set-celebration-message{max-width:640px;margin:17px 0 24px;color:#d9ebde;font-size:clamp(13px,3vw,18px);line-height:1.55}
+.set-celebration-actions{display:flex;flex-wrap:wrap;justify-content:center;gap:10px}
+.set-celebration-close{position:absolute;top:10px;right:10px;z-index:2;border:1px solid #fff5;background:#ffffff12;color:#fff}
+.set-celebration-close:hover{background:#ffffff2e;color:#fff}
+.set-celebration-share{display:inline-flex;min-width:190px;align-items:center;justify-content:center;gap:8px;border:1px solid #ffe27a;background:#ffe27a;color:#362a13;font-size:15px}
+.set-celebration-share:hover{background:#ffedab}
+.set-celebration-share .share-icon{width:19px;height:19px;margin:0}
+@keyframes set-celebration-enter{0%{transform:scale(.76) translateY(28px);opacity:0}100%{transform:scale(1) translateY(0);opacity:1}}
+@keyframes set-celebration-trophy{from{transform:rotate(-8deg) scale(.94)}to{transform:rotate(8deg) scale(1.06)}}
+@media(prefers-reduced-motion:reduce){.bag-celebration-overlay{animation:none;background:#527b5c24}.bag-celebration-message,.set-celebration-content,.set-celebration-trophy{animation:none}.celebration-confetti-piece{display:none}}

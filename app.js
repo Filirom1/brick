@@ -28,7 +28,7 @@
     toggleFinder: $('toggle-part-finder'), finderContent: $('part-finder-content'),
     assignBag: $('assign-bag'), assign: $('assign-button'), clearSelection: $('clear-selection'), settingsButton: $('settings-button'),
     settingsDialog: $('settings-dialog'), settingsForm: $('settings-form'), provider: $('api-provider'), apiKey: $('api-key'), apiUrl: $('api-url'),
-    setResetDialog: $('set-reset-dialog'), inventoryReconcileDialog: $('inventory-reconcile-dialog'),
+    setResetDialog: $('set-reset-dialog'), inventoryReconcileDialog: $('inventory-reconcile-dialog'), setCelebrationDialog: $('set-celebration-dialog'),
     customToken: $('custom-token'), rebrickableFields: $('rebrickable-fields'), customFields: $('custom-fields'), exportButton: $('export-button'),
     importButton: $('import-button'), importFile: $('import-file'), importQrButton: $('import-qr-button'), qrDialog: $('qr-import-dialog'), qrVideo: $('qr-video'), qrStatus: $('qr-scan-status'), qrTransferStatus: $('qr-transfer-status'), qrTransferStatusTitle: $('qr-transfer-status-title'), qrTransferStatusDetail: $('qr-transfer-status-detail'), qrImage: $('qr-image-file'), printButton: $('print-button'), printArea: $('print-area'), toast: $('toast'),
   };
@@ -550,6 +550,50 @@
       card.classList.add('reading-card-next');
       setTimeout(() => card.classList.remove('reading-card-next'), 1100);
     });
+  }
+  function scrollToTop() {
+    window.scrollTo({
+      top: 0,
+      behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth',
+    });
+  }
+  function addConfettiPieces(layer, count) {
+    const colors = ['#ffd43b', '#c7352b', '#4d8c5a', '#56a5d8', '#f08c46', '#a76bdd'];
+    const pieces = document.createDocumentFragment();
+    for (let index = 0; index < count; index++) {
+      const piece = document.createElement('i');
+      piece.className = 'celebration-confetti-piece';
+      piece.style.setProperty('--confetti-x', `${Math.random() * 100}%`);
+      piece.style.setProperty('--confetti-delay', `${Math.random() * 0.45}s`);
+      piece.style.setProperty('--confetti-duration', `${1.3 + Math.random() * 1.25}s`);
+      piece.style.setProperty('--confetti-drift', `${Math.random() * 220 - 110}px`);
+      piece.style.setProperty('--confetti-rotation', `${Math.round(Math.random() * 900 - 450)}deg`);
+      piece.style.setProperty('--confetti-color', colors[index % colors.length]);
+      pieces.append(piece);
+    }
+    layer.replaceChildren(pieces);
+  }
+  function celebrateBagCompletion(bagName) {
+    scrollToTop();
+    const overlay = document.createElement('div');
+    overlay.className = 'bag-celebration-overlay';
+    overlay.setAttribute('role', 'status');
+    overlay.setAttribute('aria-live', 'polite');
+    const message = document.createElement('strong');
+    message.className = 'bag-celebration-message';
+    message.textContent = `${bagName} complete!`;
+    overlay.append(message);
+    addConfettiPieces(overlay, 48);
+    document.body.append(overlay);
+    setTimeout(() => overlay.remove(), 2700);
+  }
+  function celebrateSetCompletion() {
+    scrollToTop();
+    const inventory = state.inventory.filter((item) => !item.isSpare);
+    const setLabel = state.setId ? `Set ${state.setId}${state.setName ? ` · ${state.setName}` : ''}` : 'Your set';
+    $('set-celebration-message').textContent = `${setLabel} · all ${totalQuantity(inventory)} pieces counted, none missing.`;
+    addConfettiPieces($('set-celebration-confetti'), 130);
+    els.setCelebrationDialog.showModal();
   }
   function renderReadingCard(item, match) {
     const imageCandidates = partImageCandidates(item);
@@ -2408,6 +2452,11 @@
     }
   }
   function updateCount(item, action, card) {
+    const setWasComplete = BrickReading.isInventoryComplete(state.inventory.filter((part) => !part.isSpare));
+    const completedBagsBefore = new Map(state.bags.map((bag) => [
+      bag.id,
+      BrickReading.isInventoryComplete(inventoryForBag(bag.id)),
+    ]));
     BrickReading.updateCount(item, action);
     const counted = getCountedQuantity(item) ?? 0;
     const missing = item.quantity - counted;
@@ -2437,6 +2486,12 @@
     renderBagNavigation(true);
     persist();
     updateMissingSummary();
+    const setIsComplete = BrickReading.isInventoryComplete(state.inventory.filter((part) => !part.isSpare));
+    const completedBag = state.bags.find((bag) =>
+      !completedBagsBefore.get(bag.id) && BrickReading.isInventoryComplete(inventoryForBag(bag.id)),
+    );
+    if (!setWasComplete && setIsComplete) celebrateSetCompletion();
+    else if (completedBag) celebrateBagCompletion(completedBag.name);
   }
   function receiveQrFragment(fragment) {
     const storageKey = `${QR_FRAGMENT_STORAGE}${fragment.id}`;
@@ -2705,6 +2760,12 @@
   }
 
   els.loadSet.addEventListener('click', loadSet);
+  $('close-set-celebration').addEventListener('click', () => els.setCelebrationDialog.close());
+  $('share-set-celebration').addEventListener('click', () => {
+    els.setCelebrationDialog.close();
+    shareMissingParts();
+  });
+  els.setCelebrationDialog.addEventListener('close', () => $('set-celebration-confetti').replaceChildren());
   els.setNumber.addEventListener('input', () => scheduleSetSuggestions(els.setNumber.value));
   els.setNumber.addEventListener('blur', closeSetSuggestions);
   els.setNumber.addEventListener('keydown', (event) => {
